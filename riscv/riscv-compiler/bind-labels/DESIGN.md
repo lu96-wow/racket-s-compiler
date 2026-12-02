@@ -37,7 +37,7 @@
 
 新增检查：
 
-- `(value 宽度 值)` 的值是否放得进宽度
+- `(value 宽度 值)` 的值是否放得进宽度（包括 `inline-data` 内部的 value）
 - `segment-overflow`
 
 ## 设计思路

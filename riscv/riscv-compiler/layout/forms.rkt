@@ -18,7 +18,9 @@
                   [la-pcrel-li-add-size shared-la-pcrel-li-add-size]))
 
 (provide form? name? path? normalize-path
-         label-form? align-form? pad-form? bytes-form? fill-form? value-form? compressed-form?
+         label-form? align-form? pad-form? bytes-form? fill-form? value-form?
+         inline-data-form? inline-data-items
+         compressed-form?
          reserve-form? reserve-size
          value-width value-payload
          arith-head? arith-form? address-expr? address-expr-chains
@@ -89,6 +91,7 @@
 ;;   pad          = pad(事实) = 补 n 个字节, code / data 收, hole 不收
 ;;   space        = reserve, 只推进位置, 只有 hole 收
 ;;   materialized = bytes / fill / value, "数据 item", 只有 data 收
+;;   inline-data  = code 里的静态数据, 只有 code 收
 ;;   code         = 指令, 只有 code 收
 ;; 判合法性**只看这张表**, 不在这里塞策略: item-kind-allowed-in? 是唯一入口。
 ;;
@@ -103,13 +106,14 @@
     [(pad-form? x) 'pad]
     [(reserve-form? x) 'space]
     [(or (bytes-form? x) (fill-form? x) (value-form? x)) 'materialized]
+    [(inline-data-form? x) 'inline-data]
     [else 'code]))                    ; 其余一律当成不透明的代码 item
 
 ;; 段 kind -> 它收哪些 item 类。
 ;; hole 收 space 不收 pad / materialized / code: 洞里的地址没有字节可对应。
 (define (item-kind-allowed-in? ik kind)
   (and (case kind
-         [(code) (memq ik '(marker align pad code))]
+         [(code) (memq ik '(marker align pad inline-data code))]
          [(data) (memq ik '(marker align pad materialized))]
          [(hole) (memq ik '(marker align space))]
          [else #f])
@@ -118,6 +122,14 @@
 ;; ---------------------------------------------------------------------------
 ;; 字节数
 ;; ---------------------------------------------------------------------------
+
+;; inline-data 里的 data item: 没有 align / label / reserve, 尺寸完全由形状决定。
+(define (data-item-size x)
+  (cond
+    [(value-form? x) (value-width x)]
+    [(bytes-form? x) (length (cdr x))]
+    [(fill-form? x) (cadr x)]
+    [else (error 'layout "bad inline-data item: ~e" x)]))
 
 (define (item-size target x)
   (cond
@@ -128,6 +140,9 @@
     [(fill-form? x) (cadr x)]         ; 字节数 = 重复次数
     [(reserve-form? x) (reserve-size x)] ; 只占位置: 尺寸照样要算进游标
     [(value-form? x) (value-width x)] ; 尺寸 = 宽度, 值等 encode
+    [(inline-data-form? x)
+     (for/sum ([it (in-list (inline-data-items x))])
+       (data-item-size it))]
     ;; 指令 / 显式展开形式统一交给 riscv-help/size.rkt。
     ;; 不认识的 code item 由它按 4 字节兜底，和 encode 的不透明代码一致。
     [(and (form? x) (symbol? (car x)))

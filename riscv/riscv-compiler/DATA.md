@@ -6,7 +6,7 @@
 
 | 文件 | 负责 | 不负责 |
 | --- | --- | --- |
-| `sexp.rkt` | `form?` / `name?` / `path?` / `normalize-path`；数据 item；地址表达式 | 模块、struct、指令 |
+| `sexp.rkt` | `form?` / `name?` / `path?` / `normalize-path`；数据 item（含 `inline-data` 外壳）；地址表达式 | 模块、struct、指令 |
 | `meta.rkt` | 带标签元数据的读取：`(tag (key value) …)` 的 `tagged-form?` / `tag-ref` / `tag-ref*` | 某个具体元数据的语义 |
 | `modules.rkt` | 模块树、`provide` / `require` / `prefix-in` / `rename-in` / `rename-out`、re-export、provides 元数据 | label / struct 自己的声明 |
 | `struct-meta.rkt` | struct 元数据 ↔ 内部 `sdef`；`sdef` → 布局无关声明 | struct 布局计算、字段访问展开 |
@@ -28,6 +28,10 @@
 | `bind-labels` | `measured-layout`；可选 `exports` | `bound-layout` |
 | `encode` | `bound-layout`；可选 `structs` `label-provides` `struct-provides` `unit` | `build`（布局镜像） |
 | `emit-program` | `build` `code` `data-items`；可选 `unit` `extern-units` `externs` | `program`（最终 s-exp） |
+
+`inline-data` 是 code item，不是 `data-items` 里的数据：它在 `program-items`
+（code）里出现，内部只包 `value` / `bytes` / `fill`，由 `layout` 度量、`check`
+检查地址、`bind-labels` 检查宽度、`encode` 落字节。
 
 ## 3. 名字 / 可见性
 

@@ -320,7 +320,41 @@ native 分支的目标**不固定在最后**：
 整数的值域按宽度检查：`v ∈ [-2^(8w-1), 2^(8w))`，按补码取低 `8w` 位。
 字符串按 UTF-8 编码；`utf-stringz` 额外补一个 0 字节。
 
-### 5.3 struct
+### 5.3 code 内嵌数据：inline-data
+
+```scheme
+(inline-data item ...)
+```
+
+`inline-data` 是 **code 段里的静态数据**；它只能出现在 `kind = code` 的段。
+内部只允许核心数据 item：
+
+```scheme
+(value width expr)
+(bytes b ...)
+(fill n b)
+```
+
+不允许 `label` / `align` / `pad` / `reserve` / 指令。对齐写在 `inline-data` 外面：
+
+```scheme
+(jal x0 (after))
+(align 8)
+(inline-data
+  (value 8 (d table))
+  (value 8 0))
+(label after)
+```
+
+`inline-data` 是 block terminator：执行不能顺序落入它。它所在的 block 不能有
+label head，且前一个 block 必须以 `ends-block?` 的 item（`jal` / `j` / `jalr x0 ...`
+/ 分支 / `inline-data` 等）结束。`inline-data` 后面紧接的 label 是下一个 block
+的 head，可以正常 `place`。
+
+尺寸 = 内部所有 item 的字节数之和；`value` 的地址表达式和普通数据 item 一样，
+在 `check` / `bind-labels` / `encode` 中走同一条链检查和 little-endian 编码路径。
+
+### 5.4 struct
 
 `struct` 的名字和 label 一样是链，例如 `(point)` / `(m point)`；单元素链可简写成 symbol。
 `struct` 是前端布局描述，展开成 `align` / `pad` / `value` 和 native 访问指令。
@@ -433,7 +467,7 @@ struct 和 label 是独立名字空间。
 
 | kind | 收的 item | `(align n)` 的产物 | 文件字节 |
 | --- | --- | --- | --- |
-| `code` | `label` / `align` / `pad` / 指令 | `(pad n)`，填 `nop` | 有 |
+| `code` | `label` / `align` / `pad` / `inline-data` / 指令 | `(pad n)`，填 `nop` | 有 |
 | `data` | `label` / `align` / `pad` / `bytes` / `fill` / `value` | `(pad n)`，填 0 | 有 |
 | `hole` | `label` / `align` / `reserve` | `(reserve n)` | **没有** |
 
@@ -452,6 +486,7 @@ struct 和 label 是独立名字空间。
 | `bytes ...` | 元素个数 | data 收 |
 | `fill n b` | `n` | data 收 |
 | `value w v` | `w` | data 收 |
+| `inline-data item ...` | 内部 `value` / `bytes` / `fill` 的尺寸之和 | code 收；内部不能有 `align` |
 | `reserve n` | `n` | 只占位置，hole 收 |
 | `c.*` 真指令 | 2 | 压缩指令 |
 | 普通真指令 | 4 | 当前实现的不透明兜底 |

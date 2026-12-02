@@ -222,6 +222,15 @@
       [(bytes-form? it) (emit! (cdr it))]
       [(fill-form? it) (emit! (make-list (cadr it) (caddr it)))]
       [(value-form? it) (emit! (value->bytes (value-width it) (value-payload it) symbols))]
+      ;; inline-data 是 code item, 但按 data item 落字节, 不交给 encode-code。
+      [(inline-data-form? it)
+       (for ([x (in-list (inline-data-items it))])
+         (cond
+           [(value-form? x)
+            (emit! (value->bytes (value-width x) (value-payload x) symbols))]
+           [(bytes-form? x) (emit! (cdr x))]
+           [(fill-form? x) (emit! (make-list (cadr x) (caddr x)))]
+           [else (error 'encode "bad inline-data item: ~e" x)]))]
       [else (encode-code target it here symbols emit!)]))
 
   (unless (= cursor size)

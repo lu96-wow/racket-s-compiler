@@ -221,6 +221,16 @@
     (when (not (exact-integer? v))
       (check-chains s v positions unlinked problem!))))
 
+;; inline-data 里的 value 和 data 段的 value 用同一套地址表达式检查。
+(define (check-inline-data s positions unlinked problem!)
+  (define it (site-item s))
+  (when (inline-data-form? it)
+    (for ([x (in-list (inline-data-items it))])
+      (when (value-form? x)
+        (define v (value-payload x))
+        (when (not (exact-integer? v))
+          (check-chains s v positions unlinked problem!))))))
+
 ;; ---------------------------------------------------------------------------
 ;; 入口
 ;; ---------------------------------------------------------------------------
@@ -246,7 +256,8 @@
       (check-control s positions unlinked xlen problem!)
       (check-scratch s problem!)
       (check-la s positions unlinked xlen problem!)
-      (check-value s positions unlinked problem!)))
+      (check-value s positions unlinked problem!)
+      (check-inline-data s positions unlinked problem!)))
 
   (set-layout-field layout 'problems
                     (append (layout-problems layout)

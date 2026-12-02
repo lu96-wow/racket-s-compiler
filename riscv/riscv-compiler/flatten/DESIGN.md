@@ -15,6 +15,7 @@
 | `(prefix-in p: 链…)` | 链的头一节加前缀 |
 | `(rename-in ((旧 新) …))` / `(rename-out …)` | 改名后的完整链 |
 | `(label 链…)` 和操作数里的链 | 完整链 |
+| `(inline-data item…)` | 原壳保留；只重写内部 `value` 的地址表达式，`bytes` / `fill` 的数字不动 |
 
 ## 设计思路
 

@@ -24,6 +24,8 @@ rich-data + program-items
 - 输入是 canonical native；没有可选别名层。
 - `expand-struct` 是前端布局展开层：struct 定义、静态数据、字段访问。
 - `lower-code` 是前端结构层：扁平 item -> `code`（blocks + falls），不建 CFG、不做 DCE。
+- code 段可以包含受控的 `inline-data`（静态数据/地址），它是 block terminator，
+  不是 label，也不引入任何 ABI 语义。
 - `layout` 只度量位置；`check` 检查显式形式，不改尺寸。
 - `measured-layout` 只有 `anchors`，没有绝对地址。
 - `bind-labels` 把 `anchors` 落到 `symbols`，产出可编码的 `bound-layout`。
@@ -76,7 +78,7 @@ rich-data + program-items
 
 | 文件 | 内容 |
 | --- | --- |
-| `sexp.rkt` | form / name / path / as-items；地址表达式形状与 `eval-address(expr, resolve)` |
+| `sexp.rkt` | form / name / path / as-items；数据 item（含 `inline-data` 外壳）；地址表达式形状与 `eval-address(expr, resolve)` |
 | `code.rkt` | backend 代码契约：`code` / `blocks` / `falls`；不含 CFG |
 | `code/insn.rkt` | 指令分类、目标位置、显式形式 arity |
 | `frontend/blockify.rkt` | 前端参考结构：扁平 item -> `code` |

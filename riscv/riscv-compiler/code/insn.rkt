@@ -26,6 +26,7 @@
 (provide form?
          name? path? normalize-path
          label-form? label-path
+         inline-data-form? inline-data-items
          branch-instruction? jump-instruction? indirect-instruction?
          trap-instruction? ends-block? falls-through?
          unconditional-jump? jump-target jump-target-position jump-register
@@ -69,6 +70,7 @@
 ;;   ecall: 会; ebreak / c.ebreak: 不会
 (define (falls-through? x)
   (cond
+    [(inline-data-form? x) #f]
     [(branch-instruction? x) #t]
     [(or (jump-instruction? x) (indirect-instruction? x))
      (not (zero-register? (jump-register x)))]
@@ -77,7 +79,8 @@
 
 ;; 这条指令之后必须开新块
 (define (ends-block? x)
-  (or (branch-instruction? x)
+  (or (inline-data-form? x)
+      (branch-instruction? x)
       (jump-instruction? x)
       (indirect-instruction? x)
       (trap-instruction? x)))

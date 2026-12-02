@@ -29,8 +29,11 @@
        (segment (name …) (kind …) (start …) (size …) (bytes #vu8…)) …)
 ```
 
-本层处理的 item：`label` / `pad` / `bytes` / `fill` / `value` / `reserve` / 真指令 /
-`li` / `la-pcrel` / `la-pcrel-li-add` / `branch-jal` / `branch-auipc-jalr` / `jump-auipc-jalr`。
+本层处理的 item：`label` / `pad` / `bytes` / `fill` / `value` / `reserve` / `inline-data` /
+真指令 / `li` / `la-pcrel` / `la-pcrel-li-add` / `branch-jal` / `branch-auipc-jalr` / `jump-auipc-jalr`。
+
+`inline-data` 是 code item，但编码时按内部 `value` / `bytes` / `fill` 写字节，
+不交给 `encode-code`；`value` 的地址表达式用同一张符号表求值。
 
 `la-pcrel-li-add` 用固定的 `auipc + li + add` 展开（不管 delta 多大都不缩回近形式），
 然后按 `item-size` 给的固定上界（rv64 40B）**补 nop**：li 的实际长度取决于 delta，

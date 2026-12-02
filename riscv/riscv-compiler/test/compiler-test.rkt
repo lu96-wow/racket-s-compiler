@@ -13,7 +13,8 @@
          (only-in "../layout/layout.rkt" layout-problems)
          (only-in "../code/insn.rkt"
                   jump-target jump-target-position jump-register)
-         (only-in "../encode/syntax/coverage.rkt" syntax-coverage))
+         (only-in "../encode/syntax/coverage.rkt" syntax-coverage)
+         (only-in "../frontend/blockify.rkt" blockify))
 
 (define target target-rv64-base)
 
@@ -255,5 +256,160 @@
 ;; ---------------------------------------------------------------------------
 
 (check-equal? (hash-ref (syntax-coverage) 'native-missing) 0)
+
+;; ---------------------------------------------------------------------------
+;; code 内嵌数据: inline-data
+;;
+;; inline-data 是 code 段里的静态数据。它是 block terminator: 执行不能
+;; fallthrough 进去, 它后面的 label 必须是新 block 的 head, 可以 place。
+;; ---------------------------------------------------------------------------
+
+(define inline-src
+  '((label main)
+    (jal x0 (after))
+    (align 8)
+    (inline-data
+      (value 8 (d table))
+      (value 8 0))
+    (label after)
+    (jalr x0 ra 0)))
+
+(define inline-rich '((label d table) (value 8 1)))
+
+(define inline-spec
+  '((segments (segment (name c) (kind code) (start #x1000) (end #x1100) (align 4))
+              (segment (name d) (kind data) (start #x8000) (end #x9000) (align 8)))
+    (place c (main) (after))
+    (place d (d table))))
+
+(define inline-out (run-code default-flow inline-src inline-spec inline-rich))
+(define inline-bound (flow-value inline-out 'bound-layout))
+(define inline-build (flow-value inline-out 'build))
+
+(check-equal? (layout-problems inline-bound) '())
+(check-equal? (seg-size inline-build 'c) 28)
+(check-equal? (take (drop (seg-bytes inline-build 'c) 8) 16)
+              '(0 128 0 0 0 0 0 0
+                0 0 0 0 0 0 0 0))
+(check-equal? (link-of inline-build)
+              '(link (base 0)
+                     (symbol (main) #x1000)
+                     (symbol (after) #x1018)
+                     (symbol (d table) #x8000)))
+
+;; bytes / fill 的数字不能被 flatten 当成链。
+(define inline-data-src
+  '((label main)
+    (jal x0 (after))
+    (align 8)
+    (inline-data
+      (value 4 (d table))
+      (bytes 1 2 3 4)
+      (fill 4 255))
+    (label after)
+    (jalr x0 ra 0)))
+
+(define inline-data-out
+  (run-code default-flow inline-data-src inline-spec
+            '((label d table) (value 8 1))))
+(check-equal? (layout-problems (flow-value inline-data-out 'bound-layout)) '())
+(check-equal? (take (drop (seg-bytes (flow-value inline-data-out 'build) 'c) 8) 12)
+              '(0 128 0 0 1 2 3 4 255 255 255 255))
+
+;; inline 内部的 value 走普通地址表达式: 加法 / 两个 label 的差。
+(define inline-expr-src
+  '((label main)
+    (jal x0 (after))
+    (align 8)
+    (inline-data
+      (value 8 (+ (d table) 8))
+      (value 4 (- (d end) (d table))))
+    (label after)
+    (jalr x0 ra 0)))
+
+(define inline-expr-spec
+  '((segments (segment (name c) (kind code) (start #x1000) (end #x1100) (align 4))
+              (segment (name d) (kind data) (start #x8000) (end #x9000) (align 8)))
+    (place c (main) (after))
+    (place d (d table) (d end))))
+
+(define inline-expr-out
+  (run-code default-flow inline-expr-src inline-expr-spec
+            '((label d table) (value 8 1) (label d end))))
+(check-equal? (layout-problems (flow-value inline-expr-out 'bound-layout)) '())
+(check-equal? (take (drop (seg-bytes (flow-value inline-expr-out 'build) 'c) 8) 12)
+              '(8 128 0 0 0 0 0 0 8 0 0 0))
+
+;; inline 内部的 value 也要做最终宽度检查。
+(define inline-narrow
+  (run-flow target (remove* '(encode emit-program) default-flow)
+            (list (cons 'program-items
+                        '((label main) (jal x0 (after))
+                          (align 8)
+                          (inline-data (value 1 (d table)) (fill 3 0))
+                          (label after) (jalr x0 ra 0)))
+                  (cons 'rich-data '((label d table) (value 8 1)))
+                  (cons 'layout-spec inline-spec))))
+(check-not-false
+ (memq 'value-out-of-range
+       (map car (layout-problems (flow-value inline-narrow 'bound-layout)))))
+
+;; 负例: inline-data 不能出现在 data 段。
+(define inline-in-data
+  (run-flow target '(layout)
+            (list (cons 'code (blockify '((label main) (jalr x0 ra 0))))
+                  (cons 'data-items '((label d table) (inline-data (value 8 1))))
+                  (cons 'layout-spec
+                        '((segments (segment (name c) (kind code) (start #x1000) (end #x1100) (align 4))
+                                    (segment (name d) (kind data) (start #x8000) (end #x9000) (align 8)))
+                          (place c (main))
+                          (place d (d table)))))))
+(check-not-false
+ (memq 'data-code-mixed
+       (map car (layout-problems (flow-value inline-in-data 'measured-layout)))))
+
+;; 负例: inline 内不能有 label / align / reserve。
+(check-exn exn:fail?
+           (lambda ()
+             (run-code default-flow
+                       '((label main) (jal x0 (after))
+                         (inline-data (label inside) (value 8 1))
+                         (label after) (jalr x0 ra 0))
+                       inline-spec)))
+(check-exn exn:fail?
+           (lambda ()
+             (run-code default-flow
+                       '((label main) (jal x0 (after))
+                         (inline-data (align 8) (value 8 1))
+                         (label after) (jalr x0 ra 0))
+                       inline-spec)))
+
+;; 负例: inline block 不能有 label head。
+(check-exn exn:fail?
+           (lambda ()
+             (run-code default-flow
+                       '((label main)
+                         (align 8)
+                         (inline-data (value 8 1))
+                         (label after) (jalr x0 ra 0))
+                       inline-spec)))
+
+;; 负例: inline 不能是第一个 block。
+(check-exn exn:fail?
+           (lambda ()
+             (run-code default-flow
+                       '((inline-data (value 8 1))
+                         (label after) (jalr x0 ra 0))
+                       inline-spec)))
+
+;; 负例: 控制转移不能指向 inline 内部(里面没有 label, 所以是 undefined)。
+(check-exn exn:fail?
+           (lambda ()
+             (run-code default-flow
+                       '((label main) (j (inside))
+                         (align 8)
+                         (inline-data (value 8 1))
+                         (label after) (jalr x0 ra 0))
+                       inline-spec)))
 
 (displayln "compiler tests: ok")

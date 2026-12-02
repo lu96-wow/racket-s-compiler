@@ -56,6 +56,12 @@
    - 不能依赖 `layout/forms.rkt` 的 `[else 4]` 兜底。
    - 兜底 4 字节是给“不透明代码”的设计，不是给“未来会变尺寸的 form”。
 
+8. **`inline-data` 是固定尺寸的 code 内数据**
+   - 内部只允许 `value` / `bytes` / `fill`，尺寸在 layout 前就是定值；
+   - 它是 block terminator，执行不能 fallthrough 进入；
+   - 含它的 block 不能有 label head，前一块必须已经 `ends-block?`；
+   - 它不产生 label/anchor，后面的 label 才是新 block head / `place` 目标。
+
 ---
 
 ## 3. 当前流水线

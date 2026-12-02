@@ -10,6 +10,9 @@ layout  -> check -> bind-labels -> encode
 
 本层只报 `problems`，不产生 `requests`，不改 item / offset / size。
 
+`inline-data` 内部的 `value` 地址表达式也在这里检查链是否存在；它不参与
+控制转移检查（inline 内没有 label，含 inline 的 block 也没有 head）。
+
 ## 相关 s-exp
 
 输入输出都是 measured-layout：

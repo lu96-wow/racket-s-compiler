@@ -45,6 +45,7 @@
 | --- | --- |
 | rich 数据 | `(b8 v)` / `(b16 v)` / `(bN-array n v…)` / `(utf-string[s] "…")` |
 | 核心数据 item | `(value w v)` / `(bytes …)` / `(fill n b)` / `(pad n)` / `(align n)` / `(reserve n)` / `(label 链…)` |
+| code 内嵌数据 | `(inline-data item…)`；只允许 `value` / `bytes` / `fill`，只属于 code item |
 | 伪指令 | native: `(mv …)` / `(ble L …)` / `(nop)`；`ret` 这类 ABI 伪指令不进入 core |
 | 控制转移 | native: `(beq L a b)` / `(jal rd L)` / `(j L)`；显式形式 `(branch-jal …)` / `(branch-auipc-jalr …)` / `(jump-auipc-jalr …)` |
 | `(la-pcrel rd 表达式)` | 取地址；auipc+addi，8 字节 |
@@ -128,7 +129,7 @@
 
 | kind | 收的 item | `(align n)` 的产物 | 文件字节 |
 | --- | --- | --- | --- |
-| `code` | `label` / `align` / `pad` / 指令 | `(pad n)`，填 `nop` | 有 |
+| `code` | `label` / `align` / `pad` / `inline-data` / 指令 | `(pad n)`，填 `nop` | 有 |
 | `data` | `label` / `align` / `pad` / `bytes` / `fill` / `value` | `(pad n)`，填 0 | 有 |
 | `hole` | `label` / `align` / `reserve` | `(reserve n)` | **没有** |
 
@@ -147,3 +148,7 @@
 
 `(reserve n)` 只在 `hole` 段合法；`hole` 段不接受 `bytes` / `fill` / `value` / `pad` / 指令
 （否则地址和文件字节的对应关系就不成立了）。
+
+`inline-data` 是 `code` 段的 item-kind；它不占 label，也不是控制转移目标。
+块约束：无 label head，形状为 `(align|pad)* (inline-data)+`，前一块必须以
+`ends-block?` item 结束。

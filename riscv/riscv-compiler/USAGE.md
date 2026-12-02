@@ -456,7 +456,43 @@ native 分支目标不固定在最后：
 
 整数按宽度检查，端序由 `encode` 决定（little-endian）。
 
-### 5.3 rich-data 与核心数据的边界
+### 5.3 code 内嵌数据：inline-data
+
+`inline-data` 是 code 段里的静态数据，适合放 link-time header、跳转表、常量表等。
+它不是 rich 数据，也不需要放进 `data-items`；直接写在 `program-items` 里：
+
+```scheme
+(jal x0 (after))
+(align 8)
+(inline-data
+  (value 8 (d table))
+  (value 8 0))
+(label after)
+```
+
+规则：
+
+- 只能出现在 `kind = code` 的段；
+- 内部只允许 `(value w expr)` / `(bytes b ...)` / `(fill n b)`；
+- 内部不能有 `label` / `align` / `pad` / `reserve` / 指令；
+- 它是 block terminator：执行不能 fallthrough 进入；
+- 它所在的 block 不能有 label head；前一个 block 必须以 `ends-block?` item 结束；
+- `inline-data` 后面的 label 是新 block 的 head，可以 `place`；
+- 尺寸 = 内部 item 尺寸之和；`value` 的地址表达式照常解析、检查、编码。
+
+负例：
+
+```scheme
+(addi a0 a0 1)          ; 会 fallthrough
+(inline-data (value 8 1))
+
+(label main)            ; inline block 有 head
+(align 8)
+(inline-data (value 8 1))
+(label after)
+```
+
+### 5.4 rich-data 与核心数据的边界
 
 - rich 名字 `b8` / `b32` / `bN-array` / `utf-string*` 在 `expand-data` 之后消失；
 - `reserve` 不是 rich 形式，只作为核心 `data-items` 输入；
@@ -652,7 +688,7 @@ struct 使用同一套模块子句，但和 label 是独立名字空间；`provi
 
 | kind | 收的 item | `(align n)` 产物 | 文件字节 |
 | --- | --- | --- | --- |
-| `code` | `label` / `align` / `pad` / 指令 | `(pad n)`，填 `nop` | 有 |
+| `code` | `label` / `align` / `pad` / `inline-data` / 指令 | `(pad n)`，填 `nop` | 有 |
 | `data` | `label` / `align` / `pad` / `bytes` / `fill` / `value` | `(pad n)`，填 0 | 有 |
 | `hole` | `label` / `align` / `reserve` | `(reserve n)` | **没有** |
 
@@ -877,6 +913,8 @@ external-conflict
 unlinked-external
 misaligned-external
 broken-fallthrough
+code-data-mixed
+data-code-mixed
 unplaced-block
 unmatched-place
 segment-overlap
@@ -907,6 +945,7 @@ value-out-of-range
 | `bytes ...` | 元素个数 | data |
 | `fill n b` | `n` | data |
 | `value w v` | `w` | data |
+| `inline-data item ...` | 内部 `value` / `bytes` / `fill` 尺寸之和 | code；内部不能有 `align` |
 | `reserve n` | `n` | 只占位置，hole |
 | `c.*` 指令 | 2 | 压缩 |
 | 普通真指令 | 4 | 当前不透明兜底 |

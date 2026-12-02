@@ -40,7 +40,9 @@
 ;;; 之后的层看到的全是完整链, 不知道模块存在。链 -> 偏移 是 layout 的事。
 
 (require (only-in "../sexp.rkt"
-                  form? name? path? normalize-path as-items arith-head?)
+                  form? name? path? normalize-path as-items arith-head?
+                  value-form? bytes-form? fill-form?
+                  inline-data-form? inline-data-items)
          "../modules.rkt")
 
 (provide name?
@@ -173,9 +175,28 @@
                                     (rewrite-operand st scope a)))]
     [else x]))
 
+;; inline-data 里只有 value 的 payload 是地址表达式; bytes / fill 的数字
+;; 绝不能当链去 resolve。
+(define (rewrite-data-item x scope st)
+  (cond
+    [(value-form? x)
+     (define v (caddr x))
+     (list 'value (cadr x)
+           (if (exact-integer? v) v (rewrite-operand st scope v)))]
+    [(or (bytes-form? x) (fill-form? x)) x]
+    [else (error 'flatten "bad inline-data item: ~e" x)]))
+
+(define (rewrite-inline-data x scope st)
+  (cons 'inline-data
+        (for/list ([it (in-list (inline-data-items x))])
+          (rewrite-data-item it scope st))))
+
 (define (rewrite-operands item scope st)
-  (cons (car item)
-        (for/list ([x (in-list (cdr item))]) (rewrite-operand st scope x))))
+  (cond
+    [(inline-data-form? item) (rewrite-inline-data item scope st)]
+    [else
+     (cons (car item)
+           (for/list ([x (in-list (cdr item))]) (rewrite-operand st scope x)))]))
 
 (define (resolve-items annotated st)
   (define-values (rev-out _prev _here)

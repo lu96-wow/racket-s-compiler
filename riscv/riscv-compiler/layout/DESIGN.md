@@ -32,6 +32,7 @@ data-items                               ; label / bytes / fill / pad / value / 
 ```
 
 本层认识的数据 item：`label` / `bytes` / `fill` / `value` / `align` / `pad` / `reserve`。
+code 段还认识 `inline-data`（内部只含 `value` / `bytes` / `fill`）。
 其余 item 一律当不透明代码：4 字节，`c.*` 2 字节。
 
 ## item 类别
@@ -45,6 +46,7 @@ data-items                               ; label / bytes / fill / pad / value / 
 | `pad` | `pad`（本层产的对齐事实） | ✓ | ✓ | ✗ |
 | `space` | `reserve` | ✗ | ✗ | ✓ |
 | `materialized` | `bytes` / `fill` / `value` | ✗ | ✓ | ✗ |
+| `inline-data` | `(inline-data value/bytes/fill …)` | ✓ | ✗ | ✗ |
 | `code` | 指令 | ✓ | ✗ | ✗ |
 
 ## hole 段（有位置，没有文件字节）
@@ -61,7 +63,7 @@ data-items                               ; label / bytes / fill / pad / value / 
 
 | 名字 | 条件 |
 | --- | --- |
-| `hole-materialized-item` | `hole` 段里出现 `pad` / `bytes` / `fill` / `value` / 指令 |
+| `hole-materialized-item` | `hole` 段里出现 `pad` / `bytes` / `fill` / `value` / `inline-data` / 指令 |
 | `reserve-outside-hole` | `reserve` 出现在 `code` / `data` 段 |
 
 ## 设计思路

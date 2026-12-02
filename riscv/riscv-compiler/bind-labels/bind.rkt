@@ -23,7 +23,8 @@
                   layout-problems
                   layout-segments layout-anchors)
          (only-in "../layout/forms.rkt"
-                  value-form? value-width value-payload))
+                  value-form? value-width value-payload
+                  inline-data-form? inline-data-items))
 
 (provide bind-labels
          bound-layout?
@@ -170,6 +171,23 @@
 ;;
 ;; 整数也查: expand-data 虽然查过, 但 data-items 也可以直接 seed 进来,
 ;; bind-labels 是最后一个能统一兜底的地方。
+(define (check-value-width seg-name off it symbols problem!)
+  (define v (value-payload it))
+  (define n
+    (cond
+      [(exact-integer? v) v]
+      [(all-chains-known? v symbols) (eval-symbol-address v symbols)]
+      [else #f]))
+  (when (and n (not (fits-width? n (value-width it))))
+    (problem! `(value-out-of-range ,seg-name ,off ,it ,n))))
+
+;; inline-data 内的 value 和 data 段的 value 走同一套宽度检查。
+(define (check-inline-value-widths seg-name off it symbols problem!)
+  (when (inline-data-form? it)
+    (for ([x (in-list (inline-data-items it))])
+      (when (value-form? x)
+        (check-value-width seg-name off x symbols problem!)))))
+
 (define (check-value-widths segments symbols problem!)
   (for ([seg (in-list segments)])
     (define seg-name (segment-field seg 'name))
@@ -178,14 +196,8 @@
       (define off (cadr entry))
       (define it (caddr entry))
       (when (value-form? it)
-        (define v (value-payload it))
-        (define n
-          (cond
-            [(exact-integer? v) v]
-            [(all-chains-known? v symbols) (eval-symbol-address v symbols)]
-            [else #f]))
-        (when (and n (not (fits-width? n (value-width it))))
-          (problem! `(value-out-of-range ,seg-name ,off ,it ,n)))))))
+        (check-value-width seg-name off it symbols problem!))
+      (check-inline-value-widths seg-name off it symbols problem!))))
 
 (define (check-segment-overflow segments problem!)
   (for ([seg (in-list segments)])

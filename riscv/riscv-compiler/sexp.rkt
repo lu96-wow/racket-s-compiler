@@ -25,6 +25,8 @@
          pad-form?
          fill-form?
          value-form?
+         inline-data-form?
+         inline-data-items
          as-items
          arith-head?
          arith-form?
@@ -121,6 +123,13 @@
   (and (form? x) (eq? (car x) 'value) (= 3 (length x))
        (memq (cadr x) '(1 2 4 8))
        (address-expr? (caddr x))))
+
+;; (inline-data item ...): code 段里的静态数据, 内部只允许 value / bytes / fill。
+;; 这里只认形状; 尺寸、块约束和地址表达式检查在各自层完成。
+(define (inline-data-form? x)
+  (and (form? x) (eq? (car x) 'inline-data)))
+
+(define (inline-data-items x) (cdr x))
 
 (define (address-expr-chains x)
   (remove-duplicates
