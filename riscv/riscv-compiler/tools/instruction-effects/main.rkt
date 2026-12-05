@@ -14,7 +14,7 @@
          "form.rkt"
          "resolve.rkt"
          "roles.rkt"
-         "writes.rkt"
+         "lower.rkt"
          "output.rkt"
          "tables.rkt"
          "registers.rkt"
@@ -25,10 +25,14 @@
          (struct-out csr-write)
          instruction-effect
          instruction-write-registers
+         instruction-read-registers
          effect-register-list
          effect-csr-list
+         effect-read-register-list
+         effect-csr-read-list
          effect->sexp
          recognized-destination-token?
+         recognized-source-token?
          make-context
          context?
          context-extensions
@@ -62,6 +66,16 @@
                                      #:xlen [xlen #f]
                                      #:lmul [lmul 1])
   (effect-register-list
+   (instruction-effect insn
+                       #:extensions extensions
+                       #:xlen xlen
+                       #:lmul lmul)))
+
+(define (instruction-read-registers insn
+                                    #:extensions [extensions 'all]
+                                    #:xlen [xlen #f]
+                                    #:lmul [lmul 1])
+  (effect-read-register-list
    (instruction-effect insn
                        #:extensions extensions
                        #:xlen xlen

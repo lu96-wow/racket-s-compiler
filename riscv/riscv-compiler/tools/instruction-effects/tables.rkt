@@ -12,7 +12,16 @@
 (provide destination-tokens
          pair-tokens
          single-gpr-tokens
+         source-gpr-tokens
+         source-pair-tokens
+         source-vector-tokens
+         read-write-tokens
          recognized-destination-token?
+         recognized-source-token?
+         fli-immediate-rs1?
+         fp-source-gpr?
+         vector-source-fpr?
+         fixed-vector-source-group-size
          no-write-names
          implicit-no-gpr-names
          fp-extension?
@@ -42,6 +51,31 @@
 
 (define (recognized-destination-token? token)
   (and (member token destination-tokens) #t))
+
+(define (recognized-source-token? token)
+  (and (or (member token source-gpr-tokens)
+           (member token source-pair-tokens)
+           (member token source-vector-tokens)
+           (member token read-write-tokens))
+       #t))
+
+;; ---------------------------------------------------------------------------
+;; 源 token
+;; ---------------------------------------------------------------------------
+
+;; 这些 token 都是 GPR 源；rs2_p / c_rs2 在 FP 压缩存储里是 FPR。
+(define source-gpr-tokens
+  '("rs1" "rs2" "rs3" "rs1_p" "rs2_p" "rs1_n0" "c_rs1_n0"
+    "c_rs2" "c_rs2_n0"))
+
+;; 这些 token 是 GPR 寄存器对源。
+(define source-pair-tokens '("rs2_e" "rs2_p_e" "c_rs2_e"))
+
+;; 向量源。
+(define source-vector-tokens '("vs1" "vs2" "vs3"))
+
+;; 读改写同一寄存器。
+(define read-write-tokens '("rd_rs1_n0" "rd_rs1_p"))
 
 ;; ---------------------------------------------------------------------------
 ;; 完全不写 GPR 的形态
@@ -99,6 +133,49 @@
       (string-prefix? s "fmvh.x.")
       (member s '("frcsr" "frflags" "frrm"
                   "fscsr" "fsflags" "fsflagsi" "fsrm" "fsrmi"))))
+
+;; ---------------------------------------------------------------------------
+;; 源寄存器类别例外
+;; ---------------------------------------------------------------------------
+
+;; fli.* 的 rs1 是浮点常量表索引，不是寄存器。
+(define (fli-immediate-rs1? name)
+  (string-prefix? (symbol->string name) "fli."))
+
+;; FP 扩展里哪些 rs1/rs2 是 GPR。
+(define (fp-source-gpr? name token)
+  (define s (symbol->string name))
+  (case token
+    [("rs1")
+     (or (member name '(flw fld flq flh
+                        fsw fsd fsq fsh
+                        fscsr fsrm fsflags))
+         (regexp-match? #rx"^fcvt[.][sdqh][.](w|wu|l|lu)$" s)
+         (regexp-match? #rx"^fmv[.][wsdqh][.][x]$" s)
+         (string-prefix? s "fmvp."))]
+    [("rs2")
+     (string-prefix? s "fmvp.")]
+    [else #f]))
+
+;; 向量 FP 指令里 rs1 是 FPR（.vf / vfmv.s.f / vfmv.v.f / vfmerge.vfm）。
+(define (vector-source-fpr? name token)
+  (and (equal? token "rs1")
+       (or (string-suffix? (symbol->string name) ".vf")
+           (member name '(vfmv.s.f vfmv.v.f vfmerge.vfm)))))
+
+;; 向量源的固定组大小；#f 表示用 LMUL。
+(define (fixed-vector-source-group-size name token)
+  (define s (symbol->string name))
+  (cond
+    [(and (equal? token "vs3") (member name '(vsm.v vse1.v))) 1]
+    [(and (equal? token "vs3")
+          (regexp-match #rx"^vs([1248])r[.]v$" s))
+     => (lambda (m) (string->number (cadr m)))]
+    [(and (equal? token "vs2")
+          (regexp-match #rx"^vmv([1248])r[.]v$" s))
+     => (lambda (m) (string->number (cadr m)))]
+    [(member name '(vfmv.f.s vmv.x.s vfirst.m vcpop.m vpopc.m)) 1]
+    [else #f]))
 
 ;; ---------------------------------------------------------------------------
 ;; CSR 写规则

@@ -8,9 +8,13 @@
          (only-in "../riscv-compiler/tools/instruction-effects/main.rkt"
                   instruction-effect
                   instruction-write-registers
+                  instruction-read-registers
                   effect-register-list
                   effect-csr-list
+                  effect-read-register-list
+                  effect-csr-read-list
                   recognized-destination-token?
+                  recognized-source-token?
                   normalize-insn
                   resolve-form
                   roles-of
@@ -43,6 +47,17 @@
                                        #:extensions 'all
                                        #:xlen xlen)))
 
+(define (reads xlen insn [lmul 1])
+  (instruction-read-registers insn
+                              #:extensions 'all
+                              #:xlen xlen
+                              #:lmul lmul))
+
+(define (csr-reads xlen insn)
+  (effect-csr-read-list (instruction-effect insn
+                                            #:extensions 'all
+                                            #:xlen xlen)))
+
 (define ctx64 (make-context #:extensions 'all #:xlen 'rv64))
 (define ctx32 (make-context #:extensions 'all #:xlen 'rv32))
 
@@ -71,6 +86,95 @@
 (check-equal? (writes 'rv64 '(c.j 8)) '())
 (check-equal? (writes 'rv64 '(c.lwsp a0 8)) '(x10))
 (check-equal? (writes 'rv32 '(c.jal 8)) '(x1))
+
+;; ---------------------------------------------------------------------------
+;; 输出只使用 raw 名 xN/fN/vN，不吐 ABI 别名
+;; ---------------------------------------------------------------------------
+
+(define (canonical-register? r)
+  (regexp-match? #rx"^(x|f|v)([0-9]|[12][0-9]|3[01])$"
+                 (symbol->string r)))
+
+(for ([insn (in-list '((add a0 a1 a2)
+                       (addi a0 a0 1)
+                       (c.addi16sp 16)
+                       (c.addi4spn a0 16)
+                       (c.jalr a0)
+                       (c.add a0 a1)
+                       (c.slli a0 1)
+                       (cm.pop 15 0)
+                       (cm.mvsa01 s0 a0)
+                       (cm.mva01s s0 a0)
+                       (fadd.s ft0 fa1 fa2 rne)
+                       (fcvt.w.s a0 ft1 rtz)
+                       (fcvt.s.w ft0 a0 rtz)
+                       (fmv.x.w a0 ft1)
+                       (fmv.w.x ft0 a0)
+                       (flw ft0 a0 0)
+                       (vadd.vv 1 v2 v3 v4)
+                       (vse8.v 0 1 a0 v4)
+                       (vmv.x.s v2 a0)
+                       (vfmv.f.s v2 ft0)
+                       (csrrw a0 a1 mstatus)))])
+  (for ([r (in-list (append (instruction-write-registers insn)
+                            (instruction-read-registers insn)))])
+    (check-true (canonical-register? r)
+                (format "~s emitted non-canonical register ~a" insn r))))
+
+;; ---------------------------------------------------------------------------
+;; 读集
+;; ---------------------------------------------------------------------------
+
+(check-equal? (reads 'rv64 '(add a0 a1 a2)) '(x11 x12))
+(check-equal? (reads 'rv64 '(addi a0 a0 1)) '(x10))
+(check-equal? (reads 'rv64 '(lw t0 sp 8)) '(x2))
+(check-equal? (reads 'rv64 '(sw 8 sp t0)) '(x2 x5))
+(check-equal? (reads 'rv64 '(beq (L) a0 a1)) '(x10 x11))
+(check-equal? (reads 'rv64 '(jal ra (L))) '())
+(check-equal? (reads 'rv64 '(jalr x0 ra 0)) '(x1))
+(check-equal? (reads 'rv64 '(ret)) '(x1))
+
+(check-equal? (reads 'rv64 '(c.addi16sp 16)) '(x2))
+(check-equal? (reads 'rv64 '(c.addi4spn a0 16)) '(x2))
+(check-equal? (reads 'rv64 '(c.lwsp a0 8)) '(x2))
+(check-equal? (reads 'rv64 '(c.swsp a0 8)) '(x2 x10))
+(check-equal? (reads 'rv64 '(c.jalr a0)) '(x10))
+(check-equal? (reads 'rv64 '(c.add a0 a1)) '(x10 x11))
+(check-equal? (reads 'rv64 '(c.slli a0 1)) '(x10))
+(check-equal? (reads 'rv64 '(c.li a0 1)) '())
+(check-equal? (reads 'rv64 '(c.lui a0 1)) '())
+
+(check-equal? (reads 'rv64 '(fadd.s f0 f1 f2 rne)) '(f1 f2))
+(check-equal? (reads 'rv64 '(fcvt.w.s a0 f1 rtz)) '(f1))
+(check-equal? (reads 'rv64 '(fcvt.s.w f0 a0 rtz)) '(x10))
+(check-equal? (reads 'rv64 '(fmv.x.w a0 f1)) '(f1))
+(check-equal? (reads 'rv64 '(fmv.w.x f0 a0)) '(x10))
+(check-equal? (reads 'rv64 '(flw f0 a0 0)) '(x10))
+(check-equal? (reads 'rv64 '(fsw 0 a0 f0)) '(x10 f0))
+(check-equal? (reads 'rv64 '(c.fldsp f0 8)) '(x2))
+(check-equal? (reads 'rv64 '(c.fsdsp f0 8)) '(x2 f0))
+(check-equal? (reads 'rv64 '(fli.s f0 1)) '())
+
+(check-equal? (reads 'rv64 '(vadd.vv 1 v2 v3 v4)) '(v2 v3))
+(check-equal? (reads 'rv64 '(vadd.vv 0 v2 v3 v4)) '(v0 v2 v3))
+(check-equal? (reads 'rv64 '(vadd.vv 0 v2 v3 v4) 4) '(v0 v2 v3 v4 v5 v6))
+(check-equal? (reads 'rv64 '(vse8.v 0 1 a0 v4)) '(x10 v4))
+(check-equal? (reads 'rv64 '(vs2r.v a0 v4)) '(x10 v4 v5))
+(check-equal? (reads 'rv64 '(vmv2r.v v2 v4)) '(v2 v3))
+(check-equal? (reads 'rv64 '(vfmv.f.s v2 f0)) '(v2))
+(check-equal? (reads 'rv64 '(vfmv.s.f f0 v4)) '(f0))
+
+(check-equal? (csr-reads 'rv64 '(csrrw a0 a1 mstatus)) '(mstatus))
+(check-equal? (csr-reads 'rv64 '(csrr a0 mstatus)) '(mstatus))
+(check-equal? (csr-reads 'rv64 '(csrw a1 mstatus)) '(mstatus))
+(check-equal? (csr-reads 'rv64 '(fscsr a0 a1)) '(fcsr))
+(check-equal? (csr-reads 'rv64 '(frrm a0)) '(frm))
+(check-equal? (csr-reads 'rv64 '(rdcycle a0)) '(cycle))
+(check-equal? (csr-reads 'rv64 '(ssrdp a0)) '(ssp))
+(check-equal? (reads 'rv64 '(sspush.x1)) '(x1))
+
+(check-equal? (reads 'rv64 '(amocas.q a0 a1 a2)) '(x11 x12 x13))
+(check-equal? (reads 'rv32 '(c.sd a0 a2 0)) '(x10 x12 x13))
 
 ;; ---------------------------------------------------------------------------
 ;; 浮点: rd 可能是 GPR 也可能是 FPR
@@ -138,7 +242,7 @@
 
 (check-equal? (writes 'rv32 '(c.ld a0 a1 0)) '(x10 x11))
 (check-equal? (writes 'rv32 '(c.ldsp a0 0)) '(x10 x11))
-(check-equal? (writes 'rv32 '(c.sd a0 a1 0)) '())
+(check-equal? (writes 'rv32 '(c.sd a0 a2 0)) '())
 (check-equal? (writes 'rv32 '(ld a0 a1 0)) '(x10 x11))
 (check-equal? (writes 'rv64 '(amocas.q a0 a1 a2)) '(x10 x11))
 (check-equal? (writes 'rv64 '(amocas.d a0 a1 a2)) '(x10))
@@ -217,7 +321,10 @@
 
 (define roles-add (roles-of ctx64 resolved-add))
 (check-equal? (roles-name roles-add) 'add)
-(check-equal? (roles-list roles-add) '((def-gpr x10)))
+(check-equal? (roles-list roles-add)
+              '((def-gpr x10)
+                (def-gpr-read x11)
+                (def-gpr-read x12)))
 
 (check-equal? (effect-register-list (roles->effect roles-add 1)) '(x10))
 
@@ -230,14 +337,18 @@
   (resolve-form ctx64 (normalize-insn '(csrrs a0 x0 mstatus))))
 (check-equal? (roles-list (roles-of ctx64 resolved-csr))
               '((def-gpr x10)
-                (csr-write-if-rs1-nonzero mstatus 768 x0)))
+                (csr-write-if-rs1-nonzero mstatus 768 x0)
+                (def-gpr-read x0)
+                (csr-read mstatus 768)))
 (check-equal? (effect-csr-list (roles->effect (roles-of ctx64 resolved-csr) 1))
               '())
 
 (define resolved-vec
   (resolve-form ctx64 (normalize-insn '(vadd.vv 1 v2 v3 v4))))
 (check-equal? (roles-list (roles-of ctx64 resolved-vec))
-              '((def-vector v4)))
+              '((def-vector v4)
+                (def-vector-read "vs2" v2)
+                (def-vector-read "vs1" v3)))
 (check-equal? (effect-register-list
                (roles->effect (roles-of ctx64 resolved-vec) 4))
               '(v4 v5 v6 v7))
@@ -254,6 +365,13 @@
                      (string=? (substring token 0 2) "rd")))
         (check-true (recognized-destination-token? token)
                     (format "~a ~a token ~a"
+                            ext (instruction-info-name info) token)))
+      (when (or (and (>= (string-length token) 2)
+                     (or (string=? (substring token 0 2) "rs")
+                         (string=? (substring token 0 2) "vs")))
+                (member token '("rd_rs1_n0" "rd_rs1_p")))
+        (check-true (recognized-source-token? token)
+                    (format "~a ~a source token ~a"
                             ext (instruction-info-name info) token))))))
 
 (finish-tests "instruction-effects")

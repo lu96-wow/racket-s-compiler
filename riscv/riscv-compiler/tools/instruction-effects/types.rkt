@@ -20,7 +20,11 @@
    fpr-writes     ; (listof symbol) f0..f31
    vector-writes  ; (listof vector-write)
    csr-writes     ; (listof csr-write)
-   lmul)          ; LMUL used while lowering vector groups
+   lmul           ; LMUL used while lowering vector groups
+   gpr-reads      ; (listof symbol) x1..x31
+   fpr-reads      ; (listof symbol) f0..f31
+   vector-reads   ; (listof vector-write)
+   csr-reads)     ; (listof csr-write)
   #:transparent)
 
 (define (unique xs) (remove-duplicates xs))

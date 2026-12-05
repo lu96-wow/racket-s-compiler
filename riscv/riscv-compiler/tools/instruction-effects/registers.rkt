@@ -19,7 +19,7 @@
          need-vreg
          drop-zero
          gpr-writes-from-values
-         pair-gpr-writes
+         pair-gpr-registers
          valid-lmuls
          check-lmul
          lmul-register-count)
@@ -85,7 +85,7 @@
 (define (gpr-writes-from-values . values)
   (drop-zero (map (lambda (v) (need-gpr 'roles-of v)) values)))
 
-(define (pair-gpr-writes who base)
+(define (pair-gpr-registers who base)
   (define n (register-number (need-gpr who base)))
   (when (odd? n)
     (error who "~a is not an even register; pair write needs an even base" base))

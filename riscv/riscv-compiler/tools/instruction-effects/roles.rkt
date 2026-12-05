@@ -31,11 +31,17 @@
          token-roles
          implicit-roles
          csr-roles
-         pseudo-roles)
+         pseudo-roles
+         token-read-roles
+         implicit-read-roles
+         csr-read-roles)
 
 ;; ---------------------------------------------------------------------------
 ;; 小工具
 ;; ---------------------------------------------------------------------------
+
+(define (zero-immediate? v)
+  (and (exact-integer? v) (zero? v)))
 
 (define (value-of tokens token)
   (cond
@@ -47,6 +53,12 @@
 (define (role-vector v) (list 'def-vector (need-vreg 'roles-of v)))
 (define (role-pair v) (list 'def-gpr-pair (need-gpr 'roles-of v)))
 (define (role-implicit-gpr x) (list 'implicit-gpr x))
+(define (role-gpr-read v) (list 'def-gpr-read (need-gpr 'roles-of v)))
+(define (role-fpr-read v) (list 'def-fpr-read (need-fpr 'roles-of v)))
+(define (role-pair-read v) (list 'def-gpr-pair-read (need-gpr 'roles-of v)))
+(define (role-vector-read token v) (list 'def-vector-read token (need-vreg 'roles-of v)))
+(define (role-implicit-gpr-read x) (list 'implicit-gpr-read x))
+(define role-mask-read '(mask-read))
 
 ;; ---------------------------------------------------------------------------
 ;; token -> role
@@ -143,6 +155,111 @@
      (if (memq name implicit-no-gpr-names) '() '())]))
 
 ;; ---------------------------------------------------------------------------
+;; token -> read role
+;; ---------------------------------------------------------------------------
+
+(define (gpr-source-role name ext token v)
+  (cond
+    [(member token source-pair-tokens)
+     (list (role-pair-read v))]
+
+    [(member token read-write-tokens)
+     (list (role-gpr-read v))]
+
+    [(equal? token "rs1_p")
+     (list (role-gpr-read v))]
+
+    [(equal? token "rs2_p")
+     (if (and (fp-extension? ext) (string-prefix? (symbol->string name) "c.f"))
+         (list (role-fpr-read v))
+         (list (role-gpr-read v)))]
+
+    [(equal? token "c_rs2")
+     (if (fp-extension? ext)
+         (list (role-fpr-read v))
+         (list (role-gpr-read v)))]
+
+    [(member token '("rs1_n0" "c_rs1_n0" "c_rs2_n0"))
+     (list (role-gpr-read v))]
+
+    [(equal? token "rs1")
+     (cond
+       [(vector-extension? ext)
+        (if (vector-source-fpr? name token)
+            (list (role-fpr-read v))
+            (list (role-gpr-read v)))]
+       [(fp-extension? ext)
+        (if (fp-source-gpr? name token)
+            (list (role-gpr-read v))
+            (list (role-fpr-read v)))]
+       [else (list (role-gpr-read v))])]
+
+    [(equal? token "rs2")
+     (cond
+       [(vector-extension? ext) (list (role-gpr-read v))]
+       [(fp-extension? ext)
+        (if (fp-source-gpr? name token)
+            (list (role-gpr-read v))
+            (list (role-fpr-read v)))]
+       [else (list (role-gpr-read v))])]
+
+    [(equal? token "rs3")
+     (if (fp-extension? ext)
+         (list (role-fpr-read v))
+         (list (role-gpr-read v)))]
+
+    [else '()]))
+
+(define (token-read-roles name ext tokens)
+  (if (memq name no-write-names)
+      '()
+      (append*
+       (for/list ([token (in-list (map car tokens))])
+         (cond
+           [(equal? token "vm")
+            (if (zero-immediate? (value-of tokens token))
+                (list role-mask-read)
+                '())]
+
+           [(member token source-vector-tokens)
+            (list (role-vector-read token (value-of tokens token)))]
+
+           [(and (eq? name 'amocas.q) (equal? token "rs2"))
+            (list (role-pair-read (value-of tokens token)))]
+
+           [(and (equal? token "rs1") (fli-immediate-rs1? name))
+            '()]
+
+           [(or (member token source-gpr-tokens)
+                (member token source-pair-tokens)
+                (member token read-write-tokens))
+            (gpr-source-role name ext token (value-of tokens token))]
+
+           [else '()])))))
+
+;; ---------------------------------------------------------------------------
+;; 隐式读
+;; ---------------------------------------------------------------------------
+
+(define (implicit-read-roles name tokens)
+  (define (implicit xs) (map role-implicit-gpr-read xs))
+  (case name
+    [(c.addi4spn c.addi16sp) (implicit '(x2))]
+    [(c.lwsp c.ldsp c.flwsp c.fldsp) (implicit '(x2))]
+    [(c.swsp c.sdsp c.fswsp c.fsdsp) (implicit '(x2))]
+    [(cm.push)
+     (implicit (append (rlist-registers 'roles-of (value-of tokens "c_rlist"))
+                       '(x2)))]
+    [(cm.pop cm.popret cm.popretz) (implicit '(x2))]
+    [(cm.mvsa01) (implicit '(x10 x11))]
+    [(cm.mva01s)
+     (implicit (list (c-sreg-value 'roles-of (value-of tokens "c_sreg1"))
+                     (c-sreg-value 'roles-of (value-of tokens "c_sreg2"))))]
+    [(ret sspush.x1 c.sspush.x1 sspopchk.x1) (implicit '(x1))]
+    [(sspush.x5 sspopchk.x5 c.sspopchk.x5) (implicit '(x5))]
+    [else '()]))
+
+;; ---------------------------------------------------------------------------
 ;; CSR 写
 ;; ---------------------------------------------------------------------------
 
@@ -194,6 +311,45 @@
     [else '()]))
 
 ;; ---------------------------------------------------------------------------
+;; CSR 读
+;; ---------------------------------------------------------------------------
+
+(define (csr-read-role target v)
+  (define p (csr-pair target v))
+  (list 'csr-read (car p) (cdr p)))
+
+(define (csr-read-fixed-role target name)
+  (list 'csr-read-fixed name (csr-value target name)))
+
+(define (csr-read-roles target name tokens)
+  (cond
+    [(or (memq name csr-always-names)
+         (memq name csr-rs1-nonzero-names)
+         (memq name csr-zimm-nonzero-names)
+         (memq name csr-zimm-always-names)
+         (memq name '(csrr)))
+     (list (csr-read-role target (value-of tokens "csr")))]
+
+    [(hash-ref csr-fixed-table name #f) =>
+     (lambda (fixed) (list (csr-read-fixed-role target fixed)))]
+
+    [(memq name '(frcsr frrm frflags))
+     (list (csr-read-fixed-role target
+                                (case name
+                                  [(frcsr) 'fcsr]
+                                  [(frrm) 'frm]
+                                  [(frflags) 'fflags])))]
+    [(memq name '(rdcycle rdcycleh))
+     (list (csr-read-fixed-role target 'cycle))]
+    [(memq name '(rdtime rdtimeh))
+     (list (csr-read-fixed-role target 'time))]
+    [(memq name '(rdinstret rdinstreth))
+     (list (csr-read-fixed-role target 'instret))]
+    [(or (memq name csr-ssp-names) (eq? name 'ssrdp))
+     (list (csr-read-fixed-role target 'ssp))]
+    [else '()]))
+
+;; ---------------------------------------------------------------------------
 ;; 编译器显式伪形式
 ;; ---------------------------------------------------------------------------
 
@@ -234,7 +390,10 @@
      (list* 'roles name
             (append (implicit-roles name tokens)
                     (token-roles name ext tokens)
-                    (csr-roles (context->target ctx) name tokens)))]
+                    (csr-roles (context->target ctx) name tokens)
+                    (implicit-read-roles name tokens)
+                    (token-read-roles name ext tokens)
+                    (csr-read-roles (context->target ctx) name tokens)))]
     [(list 'resolved (list 'pseudo name) (list 'operands ops))
      (list* 'roles name (pseudo-roles name ops))]
     [(list 'resolved (list 'non-code name) (list 'operands ops))

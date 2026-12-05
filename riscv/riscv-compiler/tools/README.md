@@ -1,10 +1,10 @@
-# instruction-effects：一条指令写了哪些寄存器
+# instruction-effects：一条指令读/写了哪些寄存器
 
 完整使用手册见 [`USAGE.md`](USAGE.md)。
 
 这个目录回答一个问题：
 
-> 输入一条 native RISC-V s-expression 指令，返回它会被修改的架构寄存器。
+> 输入一条 native RISC-V s-expression 指令，返回它读取和修改的架构寄存器。
 
 它不是编码器，也不改 `riscv-compiler` 流水线；事实来源仍然是
 `riscv-asm` 的 `instruction-info`，这里只补“操作数名 -> 读/写语义”的缺口。
@@ -17,6 +17,9 @@
 (instruction-write-registers '(add a0 a1 a2))
 ;; => '(x10)
 
+(instruction-read-registers '(add a0 a1 a2))
+;; => '(x11 x12)
+
 (instruction-write-registers '(fadd.s f0 f1 f2 rne))
 ;; => '(f0)
 
@@ -24,7 +27,8 @@
 ;; => '(v4 v5 v6 v7)
 
 (instruction-effect '(csrrw a0 a1 mstatus))
-;; => effect: gpr=(x10) csr=((mstatus 768))
+;; => reads: gpr=(x11) csr=(mstatus)
+;;    writes: gpr=(x10) csr=(mstatus)
 ```
 
 命令行：
@@ -35,6 +39,11 @@ racket tools/instruction-effects-cli.rkt --all '(add a0 a1 a2)'
 racket tools/instruction-effects-cli.rkt --all --lmul 4 '(vadd.vv 1 v2 v3 v4)'
 racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
 ```
+
+## 命名约定
+
+规范寄存器名是 `xN/fN/vN`。`zero/ra/sp/a0`、`ft0/fa0` 等 ABI 名只是输入兼容别名，
+入口会统一转换；内部角色、隐式写和所有输出都只使用 `xN/fN/vN`。
 
 ## 扩展选择
 
@@ -60,23 +69,28 @@ racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
                     #:extensions 'all
                     #:xlen #f
                     #:lmul 1)
-;; -> (effect gpr-writes fpr-writes vector-writes csr-writes lmul)
+;; -> effect: gpr/fpr/vector/csr 的读集 + 写集
 
-(instruction-write-registers insn
-                             #:extensions 'all
-                             #:xlen #f
-                             #:lmul 1)
-;; -> gpr + fpr + 展开后的 vector 寄存器列表
+(instruction-write-registers insn ...)
+;; -> 写集：gpr + fpr + 展开后的 vector
 
-(effect-register-list effect)   ; 只要 x/f/v
-(effect-csr-list effect)        ; 只要 CSR 名/编号
-(effect->sexp effect)           ; 给工具/调试看的结构化结果
+(instruction-read-registers insn ...)
+;; -> 读集：gpr + fpr + 展开后的 vector
+
+(effect-register-list effect)        ; 写集
+(effect-csr-list effect)             ; CSR 写集
+(effect-read-register-list effect)   ; 读集
+(effect-csr-read-list effect)        ; CSR 读集
+(effect->sexp effect)                ; 给工具/调试看的结构化结果
 ```
 
-`vector-write` 的 `source` 有两种：
+`vector-write` 现在同时用于读组和写组，`source` 有两种：
 
 - `'fixed`：整寄存器 load/store、`vmvNr.v`、mask load，组大小由助记符决定；
 - `'lmul`：普通向量指令，组大小由 `#:lmul` 决定。
+
+读集和写集使用同一套 `vector-write` 结构，只是分别放在
+`effect-vector-reads` / `effect-vector-writes`。
 
 ## 分层
 
@@ -87,8 +101,8 @@ s-exp
   -> form      (native | pseudo | non-code ...)        ; 形状分类
   -> resolved  (查 instruction-info + 绑定操作数)       ; 编码事实
   -> roles     (def-gpr / def-fpr / def-vector / ...)  ; 语义角色
-  -> effect    (展开寄存器对/向量组、CSR 条件、丢 x0)   ; 写集
-  -> output    (x/f/v 列表、CSR 列表、可读 s-exp)
+  -> effect    (展开寄存器对/向量组、CSR 条件、丢 x0)   ; 读集 + 写集
+  -> output    (读写 x/f/v 列表、CSR 列表、可读 s-exp)
 ```
 
 对应文件：
@@ -97,8 +111,8 @@ s-exp
 | --- | --- | --- |
 | form | `instruction-effects/form.rkt` | 这是真指令、编译器伪形式，还是 label/data |
 | resolve | `instruction-effects/resolve.rkt` | 名字对应的 `instruction-info` 是哪个，操作数怎么一一绑定 |
-| roles | `instruction-effects/roles.rkt` | 每个操作数的语义角色；隐式写；CSR 写条件 |
-| writes | `instruction-effects/writes.rkt` | 寄存器对、向量组、CSR 条件、x0 的机械展开 |
+| roles | `instruction-effects/roles.rkt` | 每个操作数的语义角色；隐式读写；CSR 读写条件 |
+| lower | `instruction-effects/lower.rkt` | 读/写角色 -> 寄存器对、向量组、CSR 条件、x0 的机械展开 |
 | output | `instruction-effects/output.rkt` | 如何投影成对外列表/s-exp |
 | tables | `instruction-effects/tables.rkt` | 手写语义表；不放遍历逻辑 |
 | main | `instruction-effects/main.rkt` | 串流水线，导出公共 API |
@@ -139,8 +153,10 @@ s-exp
 
 ## 已知边界
 
-- **向量组大小**：普通向量指令的组大小来自运行时 `vtype` 的 LMUL。
-  工具用 `#:lmul` 参数；默认 1。整寄存器指令和 mask load 不受它影响。
+- **向量组大小**：普通向量指令的读组和写组大小来自运行时 `vtype` 的 LMUL。
+  工具用 `#:lmul` 参数；默认 1。整寄存器指令和 mask load/store 不受它影响。
+- **读集**：`csr-reads` 只列显式 CSR 读、FP CSR 读、`rdcycle` 等；
+  `vadd.vv` 在 `vm=0` 时会读 `v0` mask。`mret` / `sret` 等特权状态读不建模。
 - **CSR / 特权状态**：`csr-writes` 只列显式 CSR 指令、`vset*` 的
   `vl`/`vtype`、shadow stack 的 `ssp`。`mret`/`sret`/`dret`/`mnret`
   对 `mstatus`/`sstatus`/`hstatus`/`vsstatus`/`dcsr`/`mnstatus`
@@ -150,7 +166,7 @@ s-exp
   不把 GAS 风格 `{ra, s0-s2}` 文本当输入。
 - **编译器表面语法**：`riscv-compiler` 目前只实现 GPR / CSR 的 operand kind；
   FPR / vector 的 s-expression 还不能走 `encode-instruction`。
-  本工具按 `instruction-info` 直接回答写集，不代表这些形式已经能编码。
+  本工具按 `instruction-info` 直接回答读写集，不代表这些形式已经能编码。
 - **内存/平台副作用**：store、AMO、`cbo.*`、`sfence.*` 等不改架构 GPR 时返回空；
   它们对内存/TLB 的影响不是“被修改的寄存器”。
 
@@ -162,7 +178,7 @@ s-exp
 | `instruction-effects/form.rkt` | 第 0 层：s-exp -> form |
 | `instruction-effects/resolve.rkt` | 第 1 层：form -> resolved |
 | `instruction-effects/roles.rkt` | 第 2 层：resolved -> roles |
-| `instruction-effects/writes.rkt` | 第 3 层：roles -> effect |
+| `instruction-effects/lower.rkt` | 第 3 层：roles -> effect（读 + 写） |
 | `instruction-effects/output.rkt` | 第 4 层：effect -> 对外表示 |
 | `instruction-effects/tables.rkt` | 手写语义表 |
 | `instruction-effects/context.rkt` | 扩展选择：`'all` 或显式列表 + xlen |
