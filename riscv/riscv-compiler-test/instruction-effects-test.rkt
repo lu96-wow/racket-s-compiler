@@ -117,6 +117,12 @@
 (check-equal? (csrs 'rv64 '(vsetvli 0 a1 a0)) '(vl vtype))
 (check-equal? (writes 'rv64 '(vsetvli 0 a1 a0)) '(x10))
 
+;; 特权返回的隐式 CSR/状态修改不建模：
+;; 这些行为依赖当前特权模式、CSR 当前值和实现配置。
+(for ([insn (in-list '((mret) (sret) (dret) (mnret)))])
+  (check-equal? (writes 'rv64 insn) '() (format "~s GPR writes" insn))
+  (check-equal? (csrs 'rv64 insn) '() (format "~s CSR writes" insn)))
+
 ;; ---------------------------------------------------------------------------
 ;; Zcmp / Zcmt / Zclsd / Zilsd / Zacas / Zicfiss
 ;; ---------------------------------------------------------------------------

@@ -186,6 +186,11 @@
            (csr-role-fixed target 'vtype))]
     [(memq name csr-ssp-names)
      (list (csr-role-fixed target 'ssp))]
+    ;; 故意不建模：
+    ;;   mret / sret / dret / mnret 对 mstatus/sstatus/hstatus/vsstatus/
+    ;;   dcsr/mnstatus 的隐式字段修改依赖当前特权模式、CSR 当前值、
+    ;;   已实现扩展和平台配置。只给一条指令 s-exp 无法静态确定。
+    ;; 需要时应在更高层用显式声明/上下文建模，而不是混进 csr-writes。
     [else '()]))
 
 ;; ---------------------------------------------------------------------------

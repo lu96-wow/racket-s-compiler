@@ -371,6 +371,9 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
 
 同名只出现一次。`x0` 永远不在结果里。
 
+`csr-writes` 只表示**显式 CSR 写**（`csrrw` / `csrw` / `fscsr` / `vset*` / `sspush` 等）。
+`mret` / `sret` / `dret` / `mnret` 的隐式特权状态修改不建模。
+
 ### 4.2 `instruction-effect`
 
 ```racket
@@ -639,7 +642,11 @@ s-exp
 
 ### 9.2 不建模的内容
 
-- 特权指令对 `mstatus` / `sstatus` / `dcsr` 的隐式修改；
+- 特权指令对 `mstatus` / `sstatus` / `hstatus` / `vsstatus` / `dcsr` /
+  `mnstatus` 的隐式字段修改。这些行为依赖当前特权模式、CSR 当前值、
+  已实现扩展和平台配置，不能只由一条指令 s-exp 静态确定；
+  因此 `mret` / `sret` / `dret` / `mnret` 的 `csr-writes` 为空。
+  需要时应在更高层用显式声明/上下文建模；
 - 内存写、TLB、页表、cache、`sfence.*`；
 - `cbo.*` 的 cache 副作用；
 - 运行时 `vtype` 之外的向量状态；

@@ -141,9 +141,11 @@ s-exp
 
 - **向量组大小**：普通向量指令的组大小来自运行时 `vtype` 的 LMUL。
   工具用 `#:lmul` 参数；默认 1。整寄存器指令和 mask load 不受它影响。
-- **CSR / 特权状态**：只列显式 CSR 指令、`vset*` 的 `vl`/`vtype`、
-  shadow stack 的 `ssp`。`mret`/`sret`/非法指令等对
-  `mstatus`/`sstatus`/`dcsr` 的隐式修改不在范围。
+- **CSR / 特权状态**：`csr-writes` 只列显式 CSR 指令、`vset*` 的
+  `vl`/`vtype`、shadow stack 的 `ssp`。`mret`/`sret`/`dret`/`mnret`
+  对 `mstatus`/`sstatus`/`hstatus`/`vsstatus`/`dcsr`/`mnstatus`
+  的隐式字段修改依赖运行时特权模式、CSR 值和实现配置，不在范围；
+  需要时应在更高层用显式声明/上下文建模。
 - **`c_rlist`**：Zcmp 的 `c_rlist` 是 4 位编码字段 4..15；工具按规范解码。
   不把 GAS 风格 `{ra, s0-s2}` 文本当输入。
 - **编译器表面语法**：`riscv-compiler` 目前只实现 GPR / CSR 的 operand kind；
