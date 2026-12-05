@@ -12,19 +12,18 @@
 ## 快速使用
 
 ```racket
-(require "tools/instruction-effects/main.rkt"
-         "target.rkt")
+(require "tools/instruction-effects/main.rkt")
 
-(instruction-write-registers target-rv64-base '(add a0 a1 a2))
+(instruction-write-registers '(add a0 a1 a2))
 ;; => '(x10)
 
-(instruction-write-registers target-rv64-all '(fadd.s f0 f1 f2 rne))
+(instruction-write-registers '(fadd.s f0 f1 f2 rne))
 ;; => '(f0)
 
-(instruction-write-registers target-rv64-all '(vadd.vv 1 v2 v3 v4) #:lmul 4)
+(instruction-write-registers '(vadd.vv 1 v2 v3 v4) #:lmul 4)
 ;; => '(v4 v5 v6 v7)
 
-(instruction-effect target-rv64-all '(csrrw a0 a1 mstatus))
+(instruction-effect '(csrrw a0 a1 mstatus))
 ;; => effect: gpr=(x10) csr=((mstatus 768))
 ```
 
@@ -32,18 +31,41 @@
 
 ```bash
 cd riscv/riscv-compiler
-racket tools/instruction-effects-cli.rkt --target rv64-all '(add a0 a1 a2)'
-racket tools/instruction-effects-cli.rkt --target rv64-all --lmul 4 '(vadd.vv 1 v2 v3 v4)'
-racket tools/instruction-effects-cli.rkt --target rv32-all '(c.jal 8)'
+racket tools/instruction-effects-cli.rkt --all '(add a0 a1 a2)'
+racket tools/instruction-effects-cli.rkt --all --lmul 4 '(vadd.vv 1 v2 v3 v4)'
+racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
 ```
+
+## 扩展选择
+
+工具只接受两种形式：
+
+```racket
+(instruction-write-registers '(add a0 a1 a2))                  ; 默认 'all + rv64
+(instruction-write-registers '(add a0 a1 a2)
+                             #:extensions '(rv_i rv_m rv_a))  ; 显式列表
+(instruction-write-registers '(c.jal 8)
+                             #:extensions 'all
+                             #:xlen 'rv32)
+```
+
+- `#:extensions` 是 `'all` 或非空扩展符号列表；
+- `#:xlen` 默认 `rv64`；显式列表里有 `rv32_*` / `rv64_*` 时会推断并校验；
+- 不再使用 `target-rv64-base` / `target-rv64-all` 这种 profile 映射。
 
 ## API
 
 ```racket
-(instruction-effect target insn #:lmul 1)
+(instruction-effect insn
+                    #:extensions 'all
+                    #:xlen #f
+                    #:lmul 1)
 ;; -> (effect gpr-writes fpr-writes vector-writes csr-writes lmul)
 
-(instruction-write-registers target insn #:lmul 1)
+(instruction-write-registers insn
+                             #:extensions 'all
+                             #:xlen #f
+                             #:lmul 1)
 ;; -> gpr + fpr + 展开后的 vector 寄存器列表
 
 (effect-register-list effect)   ; 只要 x/f/v
@@ -100,10 +122,10 @@ s-exp
 
 当前 `riscv-asm` 生成表（本仓库快照）：
 
-| target | 扩展数 | instruction-info 数 | 唯一助记符数 | 查表冲突 |
+| 扩展选择 | 扩展数 | instruction-info 数 | 唯一助记符数 | 查表冲突 |
 | --- | ---: | ---: | ---: | ---: |
-| `target-rv64-all` | 94 | 1152 | 1010 | 0 |
-| `target-rv32-all` | 88 | 1086 | 957 | 0 |
+| `'all` + `#:xlen 'rv64` | 94 | 1152 | 1010 | 0 |
+| `'all` + `#:xlen 'rv32` | 88 | 1086 | 957 | 0 |
 | 全部 generated 扩展 | 110 | 1232 | - | - |
 
 `instruction-effects/` 对所有 `rd*` / `vd` 目的操作数 token 已覆盖；
@@ -141,6 +163,7 @@ s-exp
 | `instruction-effects/writes.rkt` | 第 3 层：roles -> effect |
 | `instruction-effects/output.rkt` | 第 4 层：effect -> 对外表示 |
 | `instruction-effects/tables.rkt` | 手写语义表 |
+| `instruction-effects/context.rkt` | 扩展选择：`'all` 或显式列表 + xlen |
 | `instruction-effects/registers.rkt` | x/f/v 名字规范化 |
 | `instruction-effects/types.rkt` | effect / vector-write / csr-write |
 | `instruction-effects-cli.rkt` | 命令行包装 |

@@ -20,8 +20,8 @@
 (require racket/list
          racket/match
          racket/string
-         "../../target.rkt"
          "../../encode/syntax/csr.rkt"
+         "context.rkt"
          "tables.rkt"
          "registers.rkt")
 
@@ -219,7 +219,7 @@
 ;; 入口
 ;; ---------------------------------------------------------------------------
 
-(define (roles-of target resolved)
+(define (roles-of ctx resolved)
   (match resolved
     [(list 'resolved (list 'native name) (list 'extension ext)
            (list 'tokens tokens) (list 'no-write? #t))
@@ -229,7 +229,7 @@
      (list* 'roles name
             (append (implicit-roles name tokens)
                     (token-roles name ext tokens)
-                    (csr-roles target name tokens)))]
+                    (csr-roles (context->target ctx) name tokens)))]
     [(list 'resolved (list 'pseudo name) (list 'operands ops))
      (list* 'roles name (pseudo-roles name ops))]
     [(list 'resolved (list 'non-code name) (list 'operands ops))

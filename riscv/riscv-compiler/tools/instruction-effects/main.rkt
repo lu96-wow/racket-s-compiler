@@ -10,7 +10,7 @@
 ;;;
 ;;; 每层只做一件事；手写规则集中在 tables.rkt 和 roles.rkt。
 
-(require "../../target.rkt"
+(require "context.rkt"
          "form.rkt"
          "resolve.rkt"
          "roles.rkt"
@@ -28,9 +28,12 @@
          effect-register-list
          effect-csr-list
          effect->sexp
-         default-effect-target
-         all-effect-targets
          recognized-destination-token?
+         make-context
+         context?
+         context-extensions
+         context-xlen
+         all-extensions
 
          ;; 分层入口：给测试和调试用
          normalize-insn
@@ -43,15 +46,23 @@
          resolved-tokens resolved-operands resolved-no-write?
          roles-name roles-list)
 
-(define default-effect-target target-rv64-base)
-(define all-effect-targets (list target-rv64-all target-rv32-all))
-
-(define (instruction-effect target insn #:lmul [lmul 1])
+(define (instruction-effect insn
+                            #:extensions [extensions 'all]
+                            #:xlen [xlen #f]
+                            #:lmul [lmul 1])
+  (define ctx (make-context #:extensions extensions #:xlen xlen))
   (define lmul* (check-lmul lmul))
   (define form (normalize-insn insn))
-  (define resolved (resolve-form target form))
-  (define roles (roles-of target resolved))
+  (define resolved (resolve-form ctx form))
+  (define roles (roles-of ctx resolved))
   (roles->effect roles lmul*))
 
-(define (instruction-write-registers target insn #:lmul [lmul 1])
-  (effect-register-list (instruction-effect target insn #:lmul lmul)))
+(define (instruction-write-registers insn
+                                     #:extensions [extensions 'all]
+                                     #:xlen [xlen #f]
+                                     #:lmul [lmul 1])
+  (effect-register-list
+   (instruction-effect insn
+                       #:extensions extensions
+                       #:xlen xlen
+                       #:lmul lmul)))

@@ -15,10 +15,10 @@
 
 (require racket/list
          racket/match
-         "../../target.rkt"
          "../../encode/syntax/suffix.rkt"
          "../../../riscv-asm/generated/lib/info/lookup.rkt"
          "../../../riscv-asm/generated/lib/info/struct.rkt"
+         "context.rkt"
          "form.rkt"
          "tables.rkt")
 
@@ -38,8 +38,8 @@
 
 ;; 先按完整名字查；完整名字不存在时才把 .aq/.rl 当后缀拆。
 ;; lb.aq / sb.rl 是 Zalasr 的真实指令名，不能先拆。
-(define (lookup-info target name)
-  (define exts (target-extensions target))
+(define (lookup-info ctx name)
+  (define exts (context-extensions ctx))
   (cond
     [(pair? (instruction-info-candidates exts name))
      (resolve-instruction-info exts name)]
@@ -76,10 +76,10 @@
 ;; form -> resolved
 ;; ---------------------------------------------------------------------------
 
-(define (resolve-form target form)
+(define (resolve-form ctx form)
   (match form
     [(list 'native name operands)
-     (define info (lookup-info target name))
+     (define info (lookup-info ctx name))
      (define ext (instruction-info-extension info))
      (cond
        [(memq name no-write-names)

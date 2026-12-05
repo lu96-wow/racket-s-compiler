@@ -16,7 +16,7 @@
 2. [快速开始](#2-快速开始)
 3. [输入语法](#3-输入语法)
 4. [输出格式](#4-输出格式)
-5. [target 选择](#5-target-选择)
+5. [扩展选择](#5-扩展选择)
 6. [向量与 LMUL](#6-向量与-lmul)
 7. [分层结构](#7-分层结构)
 8. [维护与扩展](#8-维护与扩展)
@@ -57,13 +57,14 @@
 在 `riscv/riscv-compiler` 目录下：
 
 ```bash
-racket tools/instruction-effects-cli.rkt --target rv64-all '(add a0 a1 a2)'
+racket tools/instruction-effects-cli.rkt --all '(add a0 a1 a2)'
 ```
 
 输出：
 
 ```text
-target: rv64-all
+xlen: rv64
+extensions: all (94)
 instruction: (add a0 a1 a2)
 writes: (x10)
 csr-writes: ()
@@ -73,61 +74,65 @@ csr-writes: ()
 常用例子：
 
 ```bash
-# 默认 target 是 rv64-base
+# 默认是 --all + rv64
 racket tools/instruction-effects-cli.rkt '(add a0 a1 a2)'
 
+# 显式扩展列表
+racket tools/instruction-effects-cli.rkt --ext rv_i,rv_m,rv_a,rv_c,rv_zicsr,rv_zifencei '(add a0 a1 a2)'
+
 # 浮点：rd 是 FPR
-racket tools/instruction-effects-cli.rkt --target rv64-all '(fadd.s f0 f1 f2 rne)'
+racket tools/instruction-effects-cli.rkt --all '(fadd.s f0 f1 f2 rne)'
 
 # 浮点转换：rd 是 GPR
-racket tools/instruction-effects-cli.rkt --target rv64-all '(fcvt.w.s a0 f1 rtz)'
+racket tools/instruction-effects-cli.rkt --all '(fcvt.w.s a0 f1 rtz)'
 
 # 向量：默认 LMUL=1
-racket tools/instruction-effects-cli.rkt --target rv64-all '(vadd.vv 1 v2 v3 v4)'
+racket tools/instruction-effects-cli.rkt --all '(vadd.vv 1 v2 v3 v4)'
 
 # 向量：LMUL=4
-racket tools/instruction-effects-cli.rkt --target rv64-all --lmul 4 '(vadd.vv 1 v2 v3 v4)'
+racket tools/instruction-effects-cli.rkt --all --lmul 4 '(vadd.vv 1 v2 v3 v4)'
 
 # RV32 压缩指令
-racket tools/instruction-effects-cli.rkt --target rv32-all '(c.jal 8)'
+racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
 
 # CSR
-racket tools/instruction-effects-cli.rkt --target rv64-all '(csrrw a0 a1 mstatus)'
+racket tools/instruction-effects-cli.rkt --all '(csrrw a0 a1 mstatus)'
 ```
 
 CLI 选项：
 
 | 选项 | 含义 | 默认 |
 | --- | --- | --- |
-| `--target rv64-base` | 编译器默认扩展集 | 是 |
-| `--target rv64-all` | 所有非 `rv32_*` 扩展 | |
-| `--target rv32-all` | 所有非 `rv64_*` 扩展 | |
+| `--all` | 当前 xlen 下的全部扩展 | 是 |
+| `--ext rv_i,rv_m,...` | 显式扩展列表 | |
+| `--xlen rv64\|rv32` | XLEN；显式列表里有 `rv32_*`/`rv64_*` 时可推断 | `rv64` |
 | `--lmul N` | 普通向量指令的组大小 | `1` |
+
+`--all` 和 `--ext` 互斥。
 
 ### 2.2 Racket API
 
 ```racket
-(require "tools/instruction-effects/main.rkt"
-         "target.rkt")
+(require "tools/instruction-effects/main.rkt")
 ```
 
 最常用：
 
 ```racket
-(instruction-write-registers target-rv64-base '(add a0 a1 a2))
+(instruction-write-registers '(add a0 a1 a2))
 ;; => '(x10)
 
-(instruction-write-registers target-rv64-all '(fadd.s f0 f1 f2 rne))
+(instruction-write-registers '(fadd.s f0 f1 f2 rne))
 ;; => '(f0)
 
-(instruction-write-registers target-rv64-all '(vadd.vv 1 v2 v3 v4) #:lmul 4)
+(instruction-write-registers '(vadd.vv 1 v2 v3 v4) #:lmul 4)
 ;; => '(v4 v5 v6 v7)
 ```
 
 需要分开看 GPR / FPR / vector / CSR：
 
 ```racket
-(define e (instruction-effect target-rv64-all '(csrrw a0 a1 mstatus)))
+(define e (instruction-effect '(csrrw a0 a1 mstatus)))
 
 (effect-gpr-writes e)     ; '(x10)
 (effect-fpr-writes e)     ; '()
@@ -352,7 +357,10 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
 ### 4.1 `instruction-write-registers`
 
 ```racket
-(instruction-write-registers target insn #:lmul 1)
+(instruction-write-registers insn
+                             #:extensions 'all
+                             #:xlen #f
+                             #:lmul 1)
 ```
 
 返回扁平列表，顺序是：
@@ -366,7 +374,10 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
 ### 4.2 `instruction-effect`
 
 ```racket
-(instruction-effect target insn #:lmul 1)
+(instruction-effect insn
+                    #:extensions 'all
+                    #:xlen #f
+                    #:lmul 1)
 ```
 
 返回：
@@ -410,40 +421,84 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
 给调试/工具看：
 
 ```racket
-(effect->sexp (instruction-effect target-rv64-all '(csrrw a0 a1 mstatus)))
+(effect->sexp (instruction-effect '(csrrw a0 a1 mstatus)))
 ;; => (effects (gpr (x10)) (fpr ()) (vector ()) (csr ((mstatus 768))) (lmul 1))
 ```
 
 ---
 
-## 5. target 选择
+## 5. 扩展选择
 
-target 决定：
-
-- 哪些扩展可见；
-- 同名助记符解析到哪条 `instruction-info`；
-- CSR 名字属于 RV32 还是 RV64。
-
-当前常用：
-
-| target | 含义 |
-| --- | --- |
-| `target-rv64-base` | `rv64` + I/M/A/C/Zicsr/Zifencei |
-| `target-rv64-all` | 所有非 `rv32_*` 扩展 |
-| `target-rv32-all` | 所有非 `rv64_*` 扩展 |
-
-只有单一 target 能解析的指令：
+工具不再使用 `target-rv64-base` / `target-rv64-all` / `target-rv32-all`
+这种 profile 映射。只有两种扩展选择：
 
 ```racket
-(c.jal 8)        ; 只在 rv32-all
-(amocas.q ...)   ; 只在 rv64-all
-(fmvh.x.d ...)   ; 只在 rv32-all
+#:extensions 'all
+#:extensions '(rv_i rv_m rv_a rv_c rv_zicsr rv_zifencei)
 ```
 
-如果指令不在当前 target，会报：
+### 5.1 `'all`
+
+```racket
+(instruction-write-registers '(add a0 a1 a2))
+;; 默认 #:extensions 'all, #:xlen 'rv64
+```
+
+`'all` 表示当前 `#:xlen` 下的全部扩展：
+
+- `#:xlen 'rv64`：所有非 `rv32_*` 扩展；
+- `#:xlen 'rv32`：所有非 `rv64_*` 扩展。
+
+因此：
+
+```racket
+(instruction-write-registers '(c.jal 8)
+                             #:extensions 'all
+                             #:xlen 'rv32)
+;; => (x1)
+```
+
+### 5.2 显式列表
+
+```racket
+(instruction-write-registers '(add a0 a1 a2)
+                             #:extensions '(rv_i rv_m rv_a))
+```
+
+列表必须非空，元素是扩展符号。如果列表里有 `rv32_*` 或 `rv64_*`，
+工具会推断 XLEN：
+
+```racket
+#:extensions '(rv_i rv32_c)   ; 推断 rv32
+#:extensions '(rv_i rv64_c)   ; 推断 rv64
+#:extensions '(rv_i)          ; 无前缀，默认 rv64
+```
+
+混用会报错：
+
+```racket
+#:extensions '(rv32_c rv64_c) ; error
+```
+
+显式 `#:xlen` 和列表冲突也会报错：
+
+```racket
+#:extensions '(rv_i rv32_c) #:xlen 'rv64 ; error
+```
+
+### 5.3 指令不存在
+
+如果指令不在当前扩展选择里，会报：
 
 ```text
 unknown instruction: ...
+```
+
+例如 `c.jal` 只在 `rv32_*` 一侧：
+
+```racket
+(instruction-write-registers '(c.jal 8) #:extensions 'all #:xlen 'rv64)
+;; error
 ```
 
 ---
@@ -453,10 +508,10 @@ unknown instruction: ...
 普通向量指令的组大小来自运行时 `vtype.LMUL`，静态指令里没有。
 
 ```racket
-(instruction-write-registers target-rv64-all '(vadd.vv 1 v2 v3 v4))
+(instruction-write-registers '(vadd.vv 1 v2 v3 v4))
 ;; 默认 LMUL=1 => (v4)
 
-(instruction-write-registers target-rv64-all '(vadd.vv 1 v2 v3 v4) #:lmul 4)
+(instruction-write-registers '(vadd.vv 1 v2 v3 v4) #:lmul 4)
 ;; => (v4 v5 v6 v7)
 ```
 
@@ -513,13 +568,15 @@ s-exp
 (normalize-insn '(add a0 a1 a2))
 ;; => (native add (a0 a1 a2))
 
-(resolve-form target-rv64-base (normalize-insn '(add a0 a1 a2)))
+(define ctx (make-context #:extensions 'all #:xlen 'rv64))
+
+(resolve-form ctx (normalize-insn '(add a0 a1 a2)))
 ;; => (resolved (native add) (extension rv_i)
 ;;     (tokens (("rd" . a0) ("rs1" . a1) ("rs2" . a2)))
 ;;     (no-write? #f))
 
-(roles-of target-rv64-base
-          (resolve-form target-rv64-base (normalize-insn '(add a0 a1 a2))))
+(roles-of ctx
+          (resolve-form ctx (normalize-insn '(add a0 a1 a2))))
 ;; => (roles add (def-gpr x10))
 ```
 
@@ -633,6 +690,7 @@ racket run.rkt
 | `tools/instruction-effects/writes.rkt` | 第 3 层：roles -> effect |
 | `tools/instruction-effects/output.rkt` | 第 4 层：effect -> 对外表示 |
 | `tools/instruction-effects/tables.rkt` | 手写语义表 |
+| `tools/instruction-effects/context.rkt` | 扩展选择：`'all` 或显式列表 + xlen |
 | `tools/instruction-effects/registers.rkt` | x/f/v 名字规范化 |
 | `tools/instruction-effects/types.rkt` | effect / vector-write / csr-write |
 | `tools/instruction-effects-cli.rkt` | 命令行包装 |
