@@ -11,6 +11,7 @@
     "flatten-test.rkt"
     "externs-test.rkt"
     "insn-test.rkt"
+    "instruction-effects-test.rkt"
     "code-test.rkt"
     "layout-test.rkt"
     "bind-labels-test.rkt"

@@ -1,0 +1,221 @@
+#lang racket
+;;; instruction-effects-test.rkt -- 指令写集工具
+
+(require rackunit
+         racket/list
+         racket/string
+         "helpers.rkt"
+         (only-in "../riscv-compiler/target.rkt"
+                  target-rv64-base target-rv64-all target-rv32-all)
+         (only-in "../riscv-compiler/tools/instruction-effects/main.rkt"
+                  instruction-effect
+                  instruction-write-registers
+                  effect-register-list
+                  effect-csr-list
+                  recognized-destination-token?
+                  normalize-insn
+                  resolve-form
+                  roles-of
+                  roles->effect
+                  resolved-name
+                  resolved-extension
+                  resolved-tokens
+                  resolved-no-write?
+                  roles-name
+                  roles-list)
+         (only-in "../riscv-asm/generated/lib/info/lookup.rkt"
+                  instruction-info-extensions
+                  extension-instruction-info)
+         (only-in "../riscv-asm/generated/lib/info/struct.rkt"
+                  instruction-info-name
+                  instruction-info-operands))
+
+(define (writes target insn [lmul 1])
+  (instruction-write-registers target insn #:lmul lmul))
+
+(define (csrs target insn)
+  (effect-csr-list (instruction-effect target insn)))
+
+;; ---------------------------------------------------------------------------
+;; 基础 GPR
+;; ---------------------------------------------------------------------------
+
+(check-equal? (writes target-rv64-base '(add a0 a1 a2)) '(x10))
+(check-equal? (writes target-rv64-base '(addi a0 a0 1)) '(x10))
+(check-equal? (writes target-rv64-base '(lw t0 sp 8)) '(x5))
+(check-equal? (writes target-rv64-base '(jal ra (L))) '(x1))
+(check-equal? (writes target-rv64-base '(jal x0 (L))) '())
+(check-equal? (writes target-rv64-base '(jalr x0 ra 0)) '())
+(check-equal? (writes target-rv64-base '(addi x0 x0 0)) '())
+
+;; 存储 / 分支 / fence 不改 GPR
+(check-equal? (writes target-rv64-base '(sw 8 sp t0)) '())
+(check-equal? (writes target-rv64-base '(beq (L) a0 a1)) '())
+(check-equal? (writes target-rv64-base '(fence rw rw)) '())
+(check-equal? (writes target-rv64-base '(fence.tso)) '())
+(check-equal? (writes target-rv64-base '(fence.i)) '())
+
+;; 压缩指令的隐式写
+(check-equal? (writes target-rv64-base '(c.addi16sp 16)) '(x2))
+(check-equal? (writes target-rv64-base '(c.jalr a0)) '(x1))
+(check-equal? (writes target-rv64-base '(c.j 8)) '())
+(check-equal? (writes target-rv64-base '(c.lwsp a0 8)) '(x10))
+(check-equal? (writes target-rv32-all '(c.jal 8)) '(x1))
+
+;; ---------------------------------------------------------------------------
+;; 浮点: rd 可能是 GPR 也可能是 FPR
+;; ---------------------------------------------------------------------------
+
+(check-equal? (writes target-rv64-all '(fadd.s f0 f1 f2 rne)) '(f0))
+(check-equal? (writes target-rv64-all '(fcvt.w.s a0 f1 rtz)) '(x10))
+(check-equal? (writes target-rv64-all '(fcvt.l.s a0 f1 rtz)) '(x10))
+(check-equal? (writes target-rv64-all '(fcvt.s.l f0 a0 rtz)) '(f0))
+(check-equal? (writes target-rv64-all '(fmv.x.w a0 f1)) '(x10))
+(check-equal? (writes target-rv64-all '(fmv.w.x f0 a0)) '(f0))
+(check-equal? (writes target-rv64-all '(flw f0 a0 0)) '(f0))
+(check-equal? (writes target-rv64-all '(c.fldsp f0 8)) '(f0))
+(check-equal? (writes target-rv32-all '(c.flw f0 a0 0)) '(f0))
+(check-equal? (writes target-rv32-all '(fmvp.d.x f0 a0 a1)) '(f0))
+(check-equal? (writes target-rv32-all '(fmvh.x.d a0 f0)) '(x10))
+
+;; ---------------------------------------------------------------------------
+;; 向量: LMUL / 整寄存器 / mask
+;; ---------------------------------------------------------------------------
+
+(check-equal? (writes target-rv64-all '(vadd.vv 1 v2 v3 v4)) '(v4))
+(check-equal? (writes target-rv64-all '(vadd.vv 1 v2 v3 v4) 4) '(v4 v5 v6 v7))
+(check-equal? (writes target-rv64-all '(vl2re8.v a0 v4)) '(v4 v5))
+(check-equal? (writes target-rv64-all '(vmv8r.v v2 v4) 1) '(v4 v5 v6 v7 v8 v9 v10 v11))
+(check-equal? (writes target-rv64-all '(vlm.v a0 v0) 4) '(v0))
+(check-equal? (writes target-rv64-all '(vse8.v 0 1 a0 v4)) '())
+(check-equal? (writes target-rv64-all '(vmv.x.s v2 a0)) '(x10))
+(check-equal? (writes target-rv64-all '(vfmv.f.s v2 f0)) '(f0))
+
+;; ---------------------------------------------------------------------------
+;; CSR
+;; ---------------------------------------------------------------------------
+
+(check-equal? (writes target-rv64-all '(csrrw a0 a1 mstatus)) '(x10))
+(check-equal? (csrs target-rv64-all '(csrrw a0 a1 mstatus)) '(mstatus))
+(check-equal? (csrs target-rv64-all '(csrrs a0 x0 mstatus)) '())
+(check-equal? (csrs target-rv64-all '(csrw a1 mstatus)) '(mstatus))
+(check-equal? (csrs target-rv64-all '(csrrsi a0 mstatus 0)) '())
+(check-equal? (csrs target-rv64-all '(csrrsi a0 mstatus 1)) '(mstatus))
+(check-equal? (csrs target-rv64-all '(fscsr a0 a1)) '(fcsr))
+(check-equal? (csrs target-rv64-all '(fsrm a0 a1)) '(frm))
+(check-equal? (csrs target-rv64-all '(frrm a0)) '())
+(check-equal? (csrs target-rv64-all '(vsetvli 0 a1 a0)) '(vl vtype))
+(check-equal? (writes target-rv64-all '(vsetvli 0 a1 a0)) '(x10))
+
+;; ---------------------------------------------------------------------------
+;; Zcmp / Zcmt / Zclsd / Zilsd / Zacas / Zicfiss
+;; ---------------------------------------------------------------------------
+
+(check-equal? (writes target-rv64-all '(cm.push 4 0)) '(x2))
+(check-equal? (writes target-rv64-all '(cm.pop 4 0)) '(x1 x2))
+(check-equal? (writes target-rv64-all '(cm.popret 15 0))
+              '(x1 x8 x9 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x2))
+(check-equal? (writes target-rv64-all '(cm.popretz 4 0)) '(x1 x2 x10))
+(check-equal? (writes target-rv64-all '(cm.mvsa01 x8 x9)) '(x8 x9))
+(check-equal? (writes target-rv64-all '(cm.mva01s x8 x9)) '(x10 x11))
+(check-equal? (writes target-rv64-all '(cm.jalt 1)) '(x1))
+
+(check-equal? (writes target-rv32-all '(c.ld a0 a1 0)) '(x10 x11))
+(check-equal? (writes target-rv32-all '(c.ldsp a0 0)) '(x10 x11))
+(check-equal? (writes target-rv32-all '(c.sd a0 a1 0)) '())
+(check-equal? (writes target-rv32-all '(ld a0 a1 0)) '(x10 x11))
+(check-equal? (writes target-rv64-all '(amocas.q a0 a1 a2)) '(x10 x11))
+(check-equal? (writes target-rv64-all '(amocas.d a0 a1 a2)) '(x10))
+
+(check-equal? (writes target-rv64-all '(lb.aq a0 a1)) '(x10))
+(check-equal? (writes target-rv64-all '(sb.rl a0 a1)) '())
+(check-equal? (writes target-rv64-all '(amoadd.d.aqrl a0 a1 a2)) '(x10))
+
+(check-equal? (writes target-rv64-all '(ssrdp a0)) '(x10))
+(check-equal? (writes target-rv64-all '(sspush.x1)) '())
+(check-equal? (csrs target-rv64-all '(sspush.x1)) '(ssp))
+
+;; ---------------------------------------------------------------------------
+;; 编译器显式伪形式
+;; ---------------------------------------------------------------------------
+
+(check-equal? (writes target-rv64-base '(li a0 42)) '(x10))
+(check-equal? (writes target-rv64-base '(la-pcrel a0 (d))) '(x10))
+(check-equal? (writes target-rv64-base '(la-pcrel-li-add a0 t0 (d))) '(x10 x5))
+(check-equal? (writes target-rv64-base '(branch-jal beq a0 a1 (L))) '())
+(check-equal? (writes target-rv64-base '(branch-auipc-jalr t0 beq a0 a1 (L))) '(x5))
+(check-equal? (writes target-rv64-base '(jump-auipc-jalr ra t0 (L))) '(x1 x5))
+
+;; ---------------------------------------------------------------------------
+;; 错误
+;; ---------------------------------------------------------------------------
+
+(check-error "unknown instruction"
+             (lambda () (writes target-rv64-base '(definitely-not-an-instruction))))
+(check-error "suffix on a non-atomic instruction"
+             (lambda () (writes target-rv64-all '(add.aq a0 a1 a2))))
+(check-error "odd amocas.q pair"
+             (lambda () (writes target-rv64-all '(amocas.q a1 a2 a3))))
+(check-error "bad LMUL"
+             (lambda () (writes target-rv64-all '(vadd.vv 1 v2 v3 v4) 3)))
+(check-error "vector group wraps"
+             (lambda () (writes target-rv64-all '(vadd.vv 1 v2 v3 v31) 4)))
+
+;; ---------------------------------------------------------------------------
+;; 分层: form -> resolve -> roles -> effect
+;; ---------------------------------------------------------------------------
+
+(check-equal? (normalize-insn '(add a0 a1 a2)) '(native add (a0 a1 a2)))
+(check-equal? (normalize-insn '(li a0 42)) '(pseudo li (a0 42)))
+(check-equal? (normalize-insn '(label main)) '(non-code label (main)))
+
+(define resolved-add
+  (resolve-form target-rv64-base (normalize-insn '(add a0 a1 a2))))
+(check-equal? (resolved-name resolved-add) 'add)
+(check-equal? (resolved-extension resolved-add) 'rv_i)
+(check-equal? (resolved-tokens resolved-add)
+              '(("rd" . a0) ("rs1" . a1) ("rs2" . a2)))
+(check-false (resolved-no-write? resolved-add))
+
+(define roles-add (roles-of target-rv64-base resolved-add))
+(check-equal? (roles-name roles-add) 'add)
+(check-equal? (roles-list roles-add) '((def-gpr x10)))
+
+(check-equal? (effect-register-list (roles->effect roles-add 1)) '(x10))
+
+(define resolved-fence
+  (resolve-form target-rv64-base (normalize-insn '(fence rw rw))))
+(check-true (resolved-no-write? resolved-fence))
+(check-equal? (roles-list (roles-of target-rv64-base resolved-fence)) '())
+
+(define resolved-csr
+  (resolve-form target-rv64-all (normalize-insn '(csrrs a0 x0 mstatus))))
+(check-equal? (roles-list (roles-of target-rv64-all resolved-csr))
+              '((def-gpr x10)
+                (csr-write-if-rs1-nonzero mstatus 768 x0)))
+(check-equal? (effect-csr-list (roles->effect (roles-of target-rv64-all resolved-csr) 1))
+              '())
+
+(define resolved-vec
+  (resolve-form target-rv64-all (normalize-insn '(vadd.vv 1 v2 v3 v4))))
+(check-equal? (roles-list (roles-of target-rv64-all resolved-vec))
+              '((def-vector v4)))
+(check-equal? (effect-register-list
+               (roles->effect (roles-of target-rv64-all resolved-vec) 4))
+              '(v4 v5 v6 v7))
+
+;; ---------------------------------------------------------------------------
+;; 覆盖: 所有 extension info 里的 rd*/vd token 都必须被认识
+;; ---------------------------------------------------------------------------
+
+(for ([ext (in-list (instruction-info-extensions))])
+  (for ([info (in-list (extension-instruction-info ext))])
+    (for ([token (in-list (instruction-info-operands info))])
+      (when (or (equal? token "vd")
+                (and (>= (string-length token) 2)
+                     (string=? (substring token 0 2) "rd")))
+        (check-true (recognized-destination-token? token)
+                    (format "~a ~a token ~a"
+                            ext (instruction-info-name info) token))))))
+
+(finish-tests "instruction-effects")

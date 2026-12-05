@@ -1,0 +1,639 @@
+# instruction-effects 使用手册
+
+> 目录：`riscv/riscv-compiler/tools/`
+>
+> 入口：`tools/instruction-effects/main.rkt`
+>
+> 命令行：`tools/instruction-effects-cli.rkt`
+
+本文说明如何把一条 native RISC-V s-expression 指令交给工具，得到它会被修改的架构寄存器。
+
+---
+
+## 目录
+
+1. [定位](#1-定位)
+2. [快速开始](#2-快速开始)
+3. [输入语法](#3-输入语法)
+4. [输出格式](#4-输出格式)
+5. [target 选择](#5-target-选择)
+6. [向量与 LMUL](#6-向量与-lmul)
+7. [分层结构](#7-分层结构)
+8. [维护与扩展](#8-维护与扩展)
+9. [错误与限制](#9-错误与限制)
+10. [测试](#10-测试)
+11. [文件索引](#11-文件索引)
+
+---
+
+## 1. 定位
+
+`instruction-effects` 回答：
+
+```text
+(mnemonic operand ...)  ->  哪些 x/f/v/CSR 会被修改
+```
+
+它不是编码器，也不是反汇编器：
+
+- 不生成机器码；
+- 不改 `riscv-compiler` 流水线；
+- 不分析内存、TLB、特权状态；
+- 事实来源是 `riscv-asm` 生成的 `instruction-info`，外加一层手写语义表。
+
+适合用来做：
+
+- liveness / def-use 的写集输入；
+- 指令选择后的 clobber 检查；
+- 测试里判断某条展开是否改到了不该改的寄存器；
+- 调试手写汇编的隐式写（`x1` / `x2` / `cm.pop*` / `vset*` 等）。
+
+---
+
+## 2. 快速开始
+
+### 2.1 命令行
+
+在 `riscv/riscv-compiler` 目录下：
+
+```bash
+racket tools/instruction-effects-cli.rkt --target rv64-all '(add a0 a1 a2)'
+```
+
+输出：
+
+```text
+target: rv64-all
+instruction: (add a0 a1 a2)
+writes: (x10)
+csr-writes: ()
+(effects (gpr (x10)) (fpr ()) (vector ()) (csr ()) (lmul 1))
+```
+
+常用例子：
+
+```bash
+# 默认 target 是 rv64-base
+racket tools/instruction-effects-cli.rkt '(add a0 a1 a2)'
+
+# 浮点：rd 是 FPR
+racket tools/instruction-effects-cli.rkt --target rv64-all '(fadd.s f0 f1 f2 rne)'
+
+# 浮点转换：rd 是 GPR
+racket tools/instruction-effects-cli.rkt --target rv64-all '(fcvt.w.s a0 f1 rtz)'
+
+# 向量：默认 LMUL=1
+racket tools/instruction-effects-cli.rkt --target rv64-all '(vadd.vv 1 v2 v3 v4)'
+
+# 向量：LMUL=4
+racket tools/instruction-effects-cli.rkt --target rv64-all --lmul 4 '(vadd.vv 1 v2 v3 v4)'
+
+# RV32 压缩指令
+racket tools/instruction-effects-cli.rkt --target rv32-all '(c.jal 8)'
+
+# CSR
+racket tools/instruction-effects-cli.rkt --target rv64-all '(csrrw a0 a1 mstatus)'
+```
+
+CLI 选项：
+
+| 选项 | 含义 | 默认 |
+| --- | --- | --- |
+| `--target rv64-base` | 编译器默认扩展集 | 是 |
+| `--target rv64-all` | 所有非 `rv32_*` 扩展 | |
+| `--target rv32-all` | 所有非 `rv64_*` 扩展 | |
+| `--lmul N` | 普通向量指令的组大小 | `1` |
+
+### 2.2 Racket API
+
+```racket
+(require "tools/instruction-effects/main.rkt"
+         "target.rkt")
+```
+
+最常用：
+
+```racket
+(instruction-write-registers target-rv64-base '(add a0 a1 a2))
+;; => '(x10)
+
+(instruction-write-registers target-rv64-all '(fadd.s f0 f1 f2 rne))
+;; => '(f0)
+
+(instruction-write-registers target-rv64-all '(vadd.vv 1 v2 v3 v4) #:lmul 4)
+;; => '(v4 v5 v6 v7)
+```
+
+需要分开看 GPR / FPR / vector / CSR：
+
+```racket
+(define e (instruction-effect target-rv64-all '(csrrw a0 a1 mstatus)))
+
+(effect-gpr-writes e)     ; '(x10)
+(effect-fpr-writes e)     ; '()
+(effect-vector-writes e)  ; '()
+(effect-csr-writes e)     ; (list (csr-write 'mstatus 768))
+(effect-lmul e)           ; 1
+```
+
+---
+
+## 3. 输入语法
+
+### 3.1 基本形状
+
+输入是 Racket 真列表：
+
+```racket
+(mnemonic operand ...)
+```
+
+操作数顺序是 `riscv-opcodes` native 顺序，也就是
+`instruction-info-operands` 的顺序去掉 `aq` / `rl`。
+
+常见例子：
+
+```racket
+(add a0 a1 a2)          ; rd rs1 rs2
+(addi a0 a0 1)          ; rd rs1 imm12
+(lw t0 sp 8)            ; rd rs1 imm12
+(sw 8 sp t0)            ; simm12 rs1 rs2
+(beq (L) a0 a1)         ; bimm12 rs1 rs2
+(jal ra (L))            ; rd jimm20
+(jalr x0 ra 0)          ; rd rs1 imm12
+(csrrw a0 a1 mstatus)   ; rd rs1 csr
+(amoadd.d.aqrl a0 a1 a2)
+```
+
+这不是 GAS 文本语法：
+
+```racket
+;; 不支持
+lw t0, 8(sp)
+beq a0, a1, L
+```
+
+### 3.2 寄存器写法
+
+GPR 支持：
+
+```scheme
+0 .. 31
+x0 .. x31
+zero ra sp gp tp t0..t6 s0..s11 a0..a7 fp
+```
+
+FPR 支持：
+
+```scheme
+0 .. 31
+f0 .. f31
+ft0..ft11 fs0..fs11 fa0..fa7
+```
+
+向量寄存器支持：
+
+```scheme
+0 .. 31
+v0 .. v31
+```
+
+CSR 支持：
+
+```scheme
+mstatus
+0 .. 4095
+```
+
+### 3.3 压缩指令和隐式写
+
+工具会补上压缩指令的隐式写：
+
+```racket
+(c.addi16sp 16)   ; => (x2)
+(c.jalr a0)       ; => (x1)
+(c.j 8)           ; => ()
+(c.lwsp a0 8)     ; => (x10)
+(c.jal 8)         ; RV32 => (x1)
+```
+
+`cm.*` 的 `c_rlist` 是编码字段 4..15：
+
+```racket
+(cm.push 4 0)      ; => (x2)
+(cm.pop 4 0)       ; => (x1 x2)
+(cm.pop 15 0)      ; => (x1 x8 x9 x18 ... x27 x2)
+(cm.popretz 4 0)   ; => (x1 x2 x10)
+(cm.mvsa01 s0 a0)  ; => (x8 x10)
+(cm.mva01s s0 a0)  ; => (x10 x11)
+(cm.jalt 1)        ; => (x1)
+```
+
+`c_rlist` 不接受 GAS 风格 `{ra, s0-s2}`，因为 native 编码里它就是 4 位整数。
+
+### 3.4 浮点
+
+同一个 `rd` 可能是 FPR，也可能是 GPR：
+
+```racket
+(fadd.s f0 f1 f2 rne)     ; => (f0)
+(fcvt.w.s a0 f1 rtz)      ; => (x10)
+(fcvt.l.s a0 f1 rtz)      ; => (x10)
+(fcvt.s.l f0 a0 rtz)      ; => (f0)
+(fmv.x.w a0 f1)           ; => (x10)
+(fmv.w.x f0 a0)           ; => (f0)
+(flw f0 a0 0)             ; => (f0)
+(c.fldsp f0 8)            ; => (f0)
+(c.flw f0 a0 0)           ; RV32 => (f0)
+```
+
+### 3.5 向量
+
+向量操作数也是 native 顺序。比如 `vadd.vv` 是：
+
+```text
+vm, vs2, vs1, vd
+```
+
+所以：
+
+```racket
+(vadd.vv 1 v2 v3 v4)
+;; vm=1（不掩码），vs2=v2，vs1=v3，vd=v4
+;; => LMUL=1: (v4)
+;; => LMUL=4: (v4 v5 v6 v7)
+```
+
+整寄存器指令：
+
+```racket
+(vl2re8.v a0 v4)   ; => (v4 v5)
+(vmv8r.v v2 v4)    ; => (v4 v5 v6 v7 v8 v9 v10 v11)
+(vlm.v a0 v0)      ; => (v0)，mask load 固定 1 个
+```
+
+store 不写向量寄存器：
+
+```racket
+(vse8.v 0 1 a0 v4) ; => ()
+```
+
+向量扩展里的 `rd` 仍然可能是 GPR：
+
+```racket
+(vmv.x.s v2 a0)    ; => (x10)
+(vsetvli 0 a1 a0)  ; => (x10)，另外写 vl/vtype
+(vfmv.f.s v2 f0)   ; => (f0)
+```
+
+### 3.6 CSR
+
+CSR 写单独返回：
+
+```racket
+(csrrw a0 a1 mstatus)     ; GPR x10，CSR mstatus
+(csrrs a0 x0 mstatus)     ; GPR x10，不写 CSR
+(csrw a1 mstatus)         ; 不写 GPR，写 mstatus
+(csrrsi a0 mstatus 0)     ; GPR x10，不写 CSR
+(csrrsi a0 mstatus 1)     ; GPR x10，写 mstatus
+(fscsr a0 a1)             ; GPR x10，写 fcsr
+(fsrm a0 a1)              ; GPR x10，写 frm
+(frrm a0)                 ; GPR x10，不写 CSR
+(vsetvli 0 a1 a0)         ; GPR x10，写 vl/vtype
+```
+
+### 3.7 显式伪形式
+
+工具也接受编译器自己的显式形式：
+
+```racket
+(li a0 42)                     ; => (x10)
+(la-pcrel a0 (d))              ; => (x10)
+(la-pcrel-li-add a0 t0 (d))    ; => (x10 x5)
+(branch-jal beq a0 a1 (L))     ; => ()
+(branch-auipc-jalr t0 beq a0 a1 (L)) ; => (x5)
+(jump-auipc-jalr ra t0 (L))    ; => (x1 x5)
+```
+
+### 3.8 非代码 item
+
+这些 item 不写寄存器，返回空：
+
+```racket
+(label main)
+(align 8)
+(pad 4)
+(inline-data (value 8 0))
+```
+
+### 3.9 `.aq` / `.rl` 与 Zalasr
+
+AMO 的后缀：
+
+```racket
+(amoadd.d.aqrl a0 a1 a2)
+(lr.d.aq a0 a1)
+(sc.d.rl a0 a1 a2)
+```
+
+Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
+
+```racket
+(lb.aq a0 a1)   ; => (x10)
+(sb.rl a0 a1)   ; => ()
+```
+
+工具会先按完整名字查，查不到才拆后缀；如果拆出的基名不接受 `aq`/`rl`，会报错。
+
+---
+
+## 4. 输出格式
+
+### 4.1 `instruction-write-registers`
+
+```racket
+(instruction-write-registers target insn #:lmul 1)
+```
+
+返回扁平列表，顺序是：
+
+1. GPR
+2. FPR
+3. 展开后的向量寄存器
+
+同名只出现一次。`x0` 永远不在结果里。
+
+### 4.2 `instruction-effect`
+
+```racket
+(instruction-effect target insn #:lmul 1)
+```
+
+返回：
+
+```racket
+(struct effect
+  (gpr-writes     ; (listof symbol) x1..x31
+   fpr-writes     ; (listof symbol) f0..f31
+   vector-writes  ; (listof vector-write)
+   csr-writes     ; (listof csr-write)
+   lmul))
+```
+
+### 4.3 `vector-write`
+
+```racket
+(struct vector-write (base count source))
+```
+
+- `base`：`v0`..`v31`
+- `count`：这一条指令写的寄存器个数
+- `source`：
+  - `'fixed`：组大小由助记符决定，例如 `vl2re8.v`、`vmv8r.v`、`vlm.v`
+  - `'lmul`：组大小由 `#:lmul` 决定
+
+### 4.4 `csr-write`
+
+```racket
+(struct csr-write (name number))
+```
+
+例如：
+
+```racket
+(csr-write 'mstatus 768)
+(csr-write 'vl 3104)
+```
+
+### 4.5 `effect->sexp`
+
+给调试/工具看：
+
+```racket
+(effect->sexp (instruction-effect target-rv64-all '(csrrw a0 a1 mstatus)))
+;; => (effects (gpr (x10)) (fpr ()) (vector ()) (csr ((mstatus 768))) (lmul 1))
+```
+
+---
+
+## 5. target 选择
+
+target 决定：
+
+- 哪些扩展可见；
+- 同名助记符解析到哪条 `instruction-info`；
+- CSR 名字属于 RV32 还是 RV64。
+
+当前常用：
+
+| target | 含义 |
+| --- | --- |
+| `target-rv64-base` | `rv64` + I/M/A/C/Zicsr/Zifencei |
+| `target-rv64-all` | 所有非 `rv32_*` 扩展 |
+| `target-rv32-all` | 所有非 `rv64_*` 扩展 |
+
+只有单一 target 能解析的指令：
+
+```racket
+(c.jal 8)        ; 只在 rv32-all
+(amocas.q ...)   ; 只在 rv64-all
+(fmvh.x.d ...)   ; 只在 rv32-all
+```
+
+如果指令不在当前 target，会报：
+
+```text
+unknown instruction: ...
+```
+
+---
+
+## 6. 向量与 LMUL
+
+普通向量指令的组大小来自运行时 `vtype.LMUL`，静态指令里没有。
+
+```racket
+(instruction-write-registers target-rv64-all '(vadd.vv 1 v2 v3 v4))
+;; 默认 LMUL=1 => (v4)
+
+(instruction-write-registers target-rv64-all '(vadd.vv 1 v2 v3 v4) #:lmul 4)
+;; => (v4 v5 v6 v7)
+```
+
+允许的 LMUL：
+
+```text
+1/8  1/4  1/2  1  2  4  8
+```
+
+小于 1 的 LMUL 仍然占一个寄存器。
+
+固定组大小指令不受 `#:lmul` 影响：
+
+```racket
+(vl2re8.v a0 v4)       ; 固定 2
+(vmv8r.v v2 v4)        ; 固定 8
+(vlm.v a0 v0)          ; 固定 1
+```
+
+向量组越过 `v31` 会报错：
+
+```racket
+(vadd.vv 1 v2 v3 v31)  ; LMUL=4 => error
+```
+
+---
+
+## 7. 分层结构
+
+流水线：
+
+```text
+s-exp
+  -> form      (native | pseudo | non-code ...)
+  -> resolved  (instruction-info + bound operands)
+  -> roles     (def-gpr / def-fpr / def-vector / ...)
+  -> effect    (expand pair/vector, CSR condition, drop x0)
+  -> output    (flat register list / CSR list / s-exp)
+```
+
+| 层 | 文件 | 只回答什么 |
+| --- | --- | --- |
+| form | `instruction-effects/form.rkt` | 真指令 / 编译器伪形式 / label-data |
+| resolve | `instruction-effects/resolve.rkt` | 查 `instruction-info`，绑定操作数 |
+| roles | `instruction-effects/roles.rkt` | 操作数角色、隐式写、CSR 条件 |
+| writes | `instruction-effects/writes.rkt` | 寄存器对、向量组、CSR 条件、`x0` |
+| output | `instruction-effects/output.rkt` | 对外列表 / s-exp |
+| tables | `instruction-effects/tables.rkt` | 手写语义表 |
+| main | `instruction-effects/main.rkt` | 串流水线、导出 API |
+
+调试时可以直接看中间层：
+
+```racket
+(normalize-insn '(add a0 a1 a2))
+;; => (native add (a0 a1 a2))
+
+(resolve-form target-rv64-base (normalize-insn '(add a0 a1 a2)))
+;; => (resolved (native add) (extension rv_i)
+;;     (tokens (("rd" . a0) ("rs1" . a1) ("rs2" . a2)))
+;;     (no-write? #f))
+
+(roles-of target-rv64-base
+          (resolve-form target-rv64-base (normalize-insn '(add a0 a1 a2))))
+;; => (roles add (def-gpr x10))
+```
+
+---
+
+## 8. 维护与扩展
+
+手写规则集中在 `tables.rkt` 和 `roles.rkt`。改规则时不要动 `resolve.rkt` / `writes.rkt` 的遍历逻辑。
+
+### 8.1 新增目的操作数 token
+
+1. 在 `tables.rkt` 的 `destination-tokens` 里加 token；
+2. 在 `roles.rkt` 的 `token->roles` 里给它分类；
+3. 跑测试。覆盖检查会因为新 token 失败，直到补完。
+
+### 8.2 新增 FP 扩展里写 GPR 的指令
+
+在 `tables.rkt` 的 `fp-rd-gpr?` 加前缀或精确名字。
+
+### 8.3 新增隐式写
+
+在 `roles.rkt` 的 `implicit-roles` 里加 `case` 分支。
+如果是 `c_rlist`/`c_sreg` 这类编码字段，复用 `rlist-registers` / `c-sreg-value`。
+
+### 8.4 新增 CSR 规则
+
+在 `tables.rkt` 里加到对应集合：
+
+- `csr-always-names`
+- `csr-rs1-nonzero-names`
+- `csr-zimm-nonzero-names`
+- `csr-zimm-always-names`
+- `csr-fixed-table`
+- `csr-vset-names`
+- `csr-ssp-names`
+
+### 8.5 新增固定向量组
+
+在 `tables.rkt` 的 `fixed-vector-group-size` 里加模式或名字。
+
+### 8.6 新增编译器伪形式
+
+- `form.rkt` 的 `pseudo-names` 加名字；
+- `roles.rkt` 的 `pseudo-roles` 加角色。
+
+---
+
+## 9. 错误与限制
+
+### 9.1 会报错的情况
+
+```racket
+(definitely-not-an-instruction) ; unknown instruction
+(add.aq a0 a1 a2)               ; aq 后缀用在不接受 aq 的指令上
+(amocas.q a1 a2 a3)             ; 奇数寄存器不能做 pair
+(vadd.vv 1 v2 v3 v4) #:lmul 3   ; 非法 LMUL
+(vadd.vv 1 v2 v3 v31) #:lmul 4  ; 向量组越过 v31
+(cm.push 3 0)                   ; c_rlist 不在 4..15
+```
+
+### 9.2 不建模的内容
+
+- 特权指令对 `mstatus` / `sstatus` / `dcsr` 的隐式修改；
+- 内存写、TLB、页表、cache、`sfence.*`；
+- `cbo.*` 的 cache 副作用；
+- 运行时 `vtype` 之外的向量状态；
+- 陷阱、异常、`ecall` / `ebreak` 的软件约定。
+
+### 9.3 其它边界
+
+- 输入必须是 native 顺序，不是 GAS 顺序；
+- `c_rlist` 必须是编码整数 4..15；
+- `x0` 写入被丢弃；
+- CSR 写和 GPR/FPR/vector 写分开返回；
+- 普通向量指令需要调用方提供 `#:lmul`；
+- `riscv-compiler` 目前还不能编码 FPR/vector 表面语法；本工具只按 `instruction-info` 回答写集。
+
+---
+
+## 10. 测试
+
+```bash
+cd riscv/riscv-compiler-test
+
+# 只跑这个工具
+racket instruction-effects-test.rkt
+
+# 跑整个 riscv-compiler 测试套件
+racket run.rkt
+```
+
+测试覆盖：
+
+- GPR / 压缩隐式写 / FP / vector / CSR；
+- Zcmp / Zcmt / Zclsd / Zilsd / Zacas / Zicfiss；
+- 编译器伪形式；
+- 错误路径；
+- 分层中间结果；
+- 所有 `rd*` / `vd` token 的覆盖检查。
+
+---
+
+## 11. 文件索引
+
+| 文件 | 作用 |
+| --- | --- |
+| `tools/instruction-effects/main.rkt` | 公共 API + 流水线 |
+| `tools/instruction-effects/form.rkt` | 第 0 层：s-exp -> form |
+| `tools/instruction-effects/resolve.rkt` | 第 1 层：form -> resolved |
+| `tools/instruction-effects/roles.rkt` | 第 2 层：resolved -> roles |
+| `tools/instruction-effects/writes.rkt` | 第 3 层：roles -> effect |
+| `tools/instruction-effects/output.rkt` | 第 4 层：effect -> 对外表示 |
+| `tools/instruction-effects/tables.rkt` | 手写语义表 |
+| `tools/instruction-effects/registers.rkt` | x/f/v 名字规范化 |
+| `tools/instruction-effects/types.rkt` | effect / vector-write / csr-write |
+| `tools/instruction-effects-cli.rkt` | 命令行包装 |
+| `riscv-compiler-test/instruction-effects-test.rkt` | 回归测试 |
