@@ -21,14 +21,14 @@ RISC-V s-expression 汇编器。
 ```
 
 核心后端只有 `(validate layout check bind-labels encode)`（`core-flow`），
-输入 `code + data-items + layout-spec`。module / 跨单元接口 / program 壳
+输入 `code + data-items + layout-spec`。label 名字表 / 跨单元接口 / program 壳
 都是可选功能：不选进 flow 就不需要对应输入，产物里也不会出现空的元数据字段。
 
 输入是 canonical native；没有可选别名层。
 
 ```racket
 core-flow    = '(validate layout check bind-labels encode)
-default-flow = '(load-units expand-data flatten lower-code validate emit-unit
+default-flow = '(expand-data flatten lower-code validate emit-unit
                  layout check bind-labels encode emit-program)
 ```
 

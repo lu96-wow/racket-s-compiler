@@ -22,16 +22,16 @@
 
 **核心后端**只有 `validate -> layout -> check -> bind-labels -> encode`
 （`flow.rkt` 的 `core-flow`），输入是 `code` + `data-items` + `layout-spec`，输出
-`build`（`link` + `provides` + `segment`）。它不认识 module、unit、program。
+`build`（`link` + `provides` + `segment`）。它不认识 unit、program。
 
 上面标 `[可选]` 的层是功能扩展，按需加进 flow：
 
 | 可选功能 | 层 | 产物 |
 | --- | --- | --- |
 | rich 数据 | `expand-data` | `data-items` |
+| label 名字表 | `flatten` | `names`（链 → 位置） |
 | 扁平 code | `lower-code` | `code` |
-| module / provide / require | `flatten` | 完整链 / `exports` / `label-provides` |
-| 跨单元接口 | `load-units` / `emit-unit` | `unit` |
+| 跨单元接口 | `emit-unit` | `unit` |
 | 最终 program 壳 | `emit-program` | `program` |
 
 不跑某个可选层，就不需要它的输入，产物里也不会出现它的空壳字段。
@@ -58,10 +58,10 @@
 | stage | 文件 | 作用 |
 | --- | --- | --- |
 | `expand-data` | `expand-data/expand.rkt` | [可选] rich 数据 → 核心数据 item |
-| `flatten` | `flatten/flatten.rkt` | [可选] label 名字空间的 module / provide / require 解析 |
+| `flatten` | `flatten/flatten.rkt` | [可选] label 链整理 + 名字表 |
 | `lower-code` | `frontend/blockify.rkt` | [可选] 扁平 item -> `code`（blocks + falls） |
 | `validate` | `code/validate.rkt` | 显式形式 arity/形状检查；不改代码 |
-| `emit-unit` | `unit.rkt` | [可选] 布局前接口：模块可见性 + label kind |
+| `emit-unit` | `unit.rkt` | [可选] 布局前接口：label 声明 / kind |
 | `layout` | `layout/layout.rkt` | 放置 + 尺寸 + anchors/problems；不选形式 |
 | `check` | `check/check.rkt` | 检查显式控制转移/地址形式；只报 problems |
 | `bind-labels` | `bind-labels/bind.rkt` | anchors → symbols，最终宽度/容量检查 |
@@ -94,9 +94,8 @@
 | `code.rkt` | backend 代码契约：`code` / `blocks` / `falls`；不含 CFG |
 | `code/insn.rkt` | 指令分类、目标位置、显式形式 arity |
 | `frontend/blockify.rkt` | 前端参考结构：扁平 item -> `code` |
-| `modules.rkt` | 共享模块树 + provide/require/prefix/rename/re-export 不动点；label 提供声明表 |
 | `meta.rkt` | 带标签元数据的公共读取器：`tagged-form?` / `tag-ref` / `tag-ref*` |
-| `unit.rkt` | 布局前接口：模块可见性 + label kind |
+| `unit.rkt` | 布局前接口：label 声明 / kind |
 | `target.rkt` | `(struct target (xlen extensions))`；端序固定 little；`integer->bytes` / `padding-bytes` |
 
 ## 外部包

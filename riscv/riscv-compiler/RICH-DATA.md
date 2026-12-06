@@ -218,32 +218,7 @@ v ∈ [-2^(8w-1), 2^(8w))
 `inline-data` 一节。
 
 
-## 5. module 壳
-
-`expand-data` 会递归展开 `module` 里的数据，但保留 `module` 壳：
-
-```scheme
-(module m
-  (provide t)
-  (require d)
-  (label d t)
-  (b16 258))
-```
-
-输出：
-
-```scheme
-(module m
-  (provide t)
-  (require d)
-  (label d t)
-  (value 2 258))
-```
-
-`provide` / `require` 的语义属于 `flatten`，不属于 `expand-data`。
-`expand-data` 只递归数据 item，保留模块壳和这些子句。
-
-## 6. 输出词汇
+## 5. 输出词汇
 
 `expand-data` 的输出只会出现这些头：
 
@@ -254,7 +229,6 @@ fill
 pad
 value
 align
-module
 ```
 
 不会出现：
@@ -267,7 +241,7 @@ utf-string utf-stringz
 
 这些 rich 名字在 `expand-data` 之后消失。
 
-## 7. 幂等性
+## 6. 幂等性
 
 核心形式可以再次喂给 `expand-data`，输出不变：
 
@@ -279,9 +253,7 @@ utf-string utf-stringz
 ;; => ((label d t) (value 2 258) (bytes 104 105 0))
 ```
 
-`module` 壳会继续递归展开，但不会丢失壳。
-
-## 8. 错误情况
+## 7. 错误情况
 
 常见错误：
 
@@ -292,6 +264,7 @@ utf-string utf-stringz
 (b32 "x")                ; 不是整数/地址表达式
 (utf-string 42)          ; 参数不是字符串
 (utf-string "a" "b")     ; 字符串个数不对
+(module m (b8 1))       ; module 已删除
 (b8-array -1 0)          ; 数组大小非法
 (b8-array 3)             ; n > 0 但没有初值
 (b8-array 2 1 2 3)       ; 初值多于数组大小
@@ -304,7 +277,7 @@ utf-string utf-stringz
 
 数组大小是 `0` 时输出 `(bytes)`，不会产生 `fill` 或 `value`。
 
-## 9. 和后续层的关系
+## 8. 和后续层的关系
 
 ```text
 rich-data

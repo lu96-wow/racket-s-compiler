@@ -28,7 +28,7 @@
 5. [数据表面语法：rich-data](#5-数据表面语法rich-data)
 6. [核心数据 item](#6-核心数据-item)
 7. [段与 layout-spec](#7-段与-layout-spec)
-8. [名字、模块、外部符号](#8-名字模块外部符号)
+8. [名字、外部符号](#8-名字外部符号)
 9. [产物读取](#9-产物读取)
 10. [错误与 problems](#10-错误与-problems)
 11. [尺寸、值域、对齐速查](#11-尺寸值域对齐速查)
@@ -61,7 +61,7 @@
 ```text
 [可选] rich-data + program-items
   -> [可选] expand-data        ; rich 数据 -> 核心 data item
-  -> [可选] flatten            ; module / provide / require 名字解析
+  -> [可选] flatten            ; label 链整理 + 名字表
   -> [可选] lower-code         ; 扁平 item -> code(blocks + falls)
   -> validate                  ; 显式形式 arity/形状
   -> [可选] emit-unit          ; 布局前接口
@@ -72,7 +72,7 @@
   -> [可选] emit-program       ; 最终 (program …)
 ```
 
-数据只走其中几层（`module` 可选）：
+数据只走其中几层：
 
 ```text
 rich-data
@@ -93,7 +93,6 @@ rich-data
 
 - 定宽整数、数组、UTF-8 字符串、对齐；
 - 地址表达式（label 地址、加、减）；
-- 模块 `provide` / `require` / `prefix-in` / `rename-in` / `rename-out`；
 - 外部符号 link 表、跨编译单元的 label 元数据；
 - 段 `code` / `data` / `hole`；
 - 数据段字节输出。
@@ -253,8 +252,7 @@ rich-data
 | `code` | `(code (blocks …) (falls …))` | `lower-code` / seed |
 | `layout-spec` | 段 + `place` | seed → `layout` |
 | `externs` | 上一份的 `link` 表 | seed → `flatten` / `check` |
-| `extern-units` | 上一份的 `unit` | seed → `load-units` |
-| `extern-label-provides` | 上一份的 label provide 表 | seed → `load-units` / `flatten` |
+| `extern-units` | 上一份的 `unit` | seed → `emit-program` |
 
 > 注意：默认流里 `expand-data` 会用 `rich-data` 的结果 **覆盖** `data-items`。
 > 如果你要直接给核心 `data-items`（例如带 `reserve` 的 hole 段），要么
@@ -282,7 +280,7 @@ rich-data
 默认流：
 
 ```scheme
-'(load-units expand-data flatten lower-code validate emit-unit
+'(expand-data flatten lower-code validate emit-unit
   layout check bind-labels encode emit-program)
 ```
 
@@ -292,8 +290,8 @@ rich-data
 'core     = (validate layout check bind-labels encode)
 'data     = (expand-data)
 'lower    = (lower-code)
-'module   = (flatten)
-'frontend = (load-units expand-data flatten lower-code)
+'labels   = (flatten)
+'frontend = (expand-data flatten lower-code)
 'backend  = core-flow
 'all      = default-flow
 'full     = default-flow
@@ -370,7 +368,7 @@ chain  := (name ...)        ; 非空
 form   := (head arg ...)    ; 真列表
 ```
 
-- label、模块的名字都用 **链**。
+- label 的名字就是 **链**。
 - `(label data table)` 表示链 `(data table)`，不是两个 label。
 - 规范写法一律写链；裸原子只在少数位置当单节链。
 - 入口接受 `(quote …)` / `(begin …)` 外壳，出口一律是 plain list。
@@ -418,19 +416,6 @@ expr := integer
 
 (align n)                  ; 对齐请求
 ```
-
-`module` 壳也可以出现在 rich-data 里：
-
-```scheme
-(module m
-  (provide t)
-  (require d)
-  (label d t)
-  (b16 258))
-```
-
-`expand-data` 会递归展开 `module` 内的数据，但保留 `module` 壳和
-`provide` / `require` 子句；它们的语义属于 `flatten`。
 
 ### 5.2 `label`
 
@@ -652,7 +637,6 @@ fill
 pad
 value
 align
-module
 ```
 
 不会出现：
@@ -674,8 +658,6 @@ utf-string utf-stringz
 (expand-data '((label d t) (value 2 258) (bytes 104 105 0)))
 ;; => ((label d t) (value 2 258) (bytes 104 105 0))
 ```
-
-`module` 壳会继续递归展开，但不会丢失壳。
 
 ### 6.3 `reserve` 的边界
 
@@ -755,46 +737,9 @@ utf-string utf-stringz
 
 ---
 
-## 8. 名字、模块、外部符号
+## 8. 名字、外部符号
 
-### 8.1 `module` / `provide` / `require`
-
-```scheme
-(module m
-  (provide f)
-  (provide (rename-out ((f fn))))
-  (provide *)
-
-  (require data)
-  (require (prefix-in d: data))
-  (require (rename-in data ((table tbl))))
-
-  (label f)
-  ...)
-```
-
-配对顺序：
-
-```scheme
-(rename-out (本地链 外部链) ...)
-(rename-in  外部链 (外部链 本地链) ...)
-```
-
-规则：
-
-- 默认私有；没有 `provide` 的 label 模块外引用不到；
-- label 在声明它的模块及子模块可见，内层遮蔽外层；
-- `require` 绑定在本模块及子模块可见；
-- 循环 `require` 允许；这里只是名字解析；
-- 同名冲突报错；
-- `provide` 可以 re-export 通过 `require` 进来的名字；
-- flatten 之后所有 label 和引用都是完整链，后续层看不到模块；
-- `provide *` 导出本模块直接声明的 label。
-
-> **不要**把同一个 `module` 同时放进 `program-items` 和 `rich-data`。
-> 模块声明只应有一处；数据和代码需要分开时，用两个模块加 `require`。
-
-### 8.2 外部符号 `externs`
+### 8.1 外部符号 `externs`
 
 ```scheme
 (link (base B)
@@ -816,7 +761,7 @@ utf-string utf-stringz
         (symbol (lib g) #f)))
 ```
 
-### 8.3 link 文件
+### 8.2 link 文件
 
 ```racket
 (require "riscv/riscv-compiler/link-file.rkt")
@@ -884,15 +829,13 @@ utf-string utf-stringz
 (build
   (link (base B) (symbol 链 地址) ...)
   (provides 链 ...)
-  [(label-provides ...)]                  ; 可选
   [(unit ...)]                            ; 可选
   (segment (name ...) (kind ...) (start ...) (size ...) (bytes #vu8...))
   ...)
 ```
 
 - `link` / `provides` / `segment` 是最终镜像；
-- `label-provides` / `unit` 是可选接口元数据，
-  没跑对应层时整行不出现；
+- `unit` 是可选接口元数据；没跑 `emit-unit` 时整行不出现；
 - `hole` 段 `bytes` 为空。
 
 取段字节：
@@ -913,18 +856,17 @@ utf-string utf-stringz
 ```scheme
 (program
   (internal
-    (modules (module main (base B) ...))
+    (declarations (label 链 kind) ...)     ; 只有跑了 emit-unit 才出现
     (rich-data ...)
     (functions (function (链 ...) (body item ...)) ...)
     (offsets (offset 链 相对偏移) ...))
   (external
-    (modules ...)
     (rich-data ...)
     (functions ...)
     (offsets ...)))
 ```
 
-绝对地址 = 项目根 module 的 `base` + `offsets` 里的偏移。
+offsets 里是相对 link 表 base 的偏移。
 
 ---
 
@@ -947,7 +889,6 @@ la-too-far
 misaligned-external
 misaligned-target
 out-of-range
-provide-unknown
 reserve-outside-hole
 segment-bad-range
 segment-misaligned
@@ -1142,7 +1083,6 @@ zero-scratch
 - `reserve` 只能放在 `hole` 段；
 - 纯 `data-items` 输入要跳过 `expand-data`，否则默认流会因为缺 `rich-data` 而报错；
 - `hole` 段的 `bytes` 是空字节串，`size` 保留；
-- 如果数据放在 `module` 里，`place` 要写完整链，例如 `(place d (data table))`。
 
 ---
 

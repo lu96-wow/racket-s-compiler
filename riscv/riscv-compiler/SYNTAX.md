@@ -112,7 +112,7 @@ expr := integer
 (la-pcrel t0 (data table))
 ```
 
-跨模块引用必须写完整链：`(jal x0 (prog1 f))`。
+引用外部 label 必须写完整链：`(jal x0 (prog1 f))`。
 
 ### 3.2 普通指令
 
@@ -357,44 +357,7 @@ label head，且前一个 block 必须以 `ends-block?` 的 item（`jal` / `j` /
 
 ---
 
-## 6. 模块、provide、require
-
-模块只影响名字，不影响指令、尺寸或地址：
-
-```scheme
-(module m
-  (provide f)                                  ; 导出本地链 (f)
-  (provide (rename-out ((f fn))))              ; 本地 (f) 导出为外部 (fn)
-  (provide *)                                  ; 导出本模块直接定义的 label
-
-  (require data)                               ; 拉入 data 模块
-  (require (prefix-in d: data))                ; 绑定成 d:名字
-  (require (rename-in data ((table tbl))))     ; 外部 (table) -> 本地 (tbl)
-
-  (label f)
-  ...)
-```
-
-配对顺序要记清：
-
-```scheme
-(rename-out (本地链 外部链) ...)
-(rename-in  外部链 (外部链 本地链) ...)
-```
-
-规则：
-
-- 默认私有；没有 `provide` 的 label，模块外引用不到。
-- label 在声明它的模块及其子模块里可见，内层遮蔽外层。
-- `require` 绑定在本模块及其子模块里可见。
-- 循环 `require` 允许；这里只是名字解析，没有初始化顺序。
-- 同名冲突报错。
-- `provide` 可以 re-export 通过 `require` 进来的名字。
-- 模块解析完成后，所有 label 和引用都是完整链，之后的层看不到模块。
-
----
-
-## 7. 段与 place：layout spec
+## 6. 段与 place：layout spec
 
 代码里**没有** `.text` / `.data` / `.section` 这种指令。段归属单独写在 layout spec：
 
@@ -439,7 +402,7 @@ label head，且前一个 block 必须以 `ends-block?` 的 item（`jal` / `j` /
 
 ---
 
-## 8. 尺寸与合法性速查
+## 7. 尺寸与合法性速查
 
 | form | 尺寸 | 备注 |
 | --- | --- | --- |
@@ -464,9 +427,9 @@ label head，且前一个 block 必须以 `ends-block?` 的 item（`jal` / `j` /
 
 ---
 
-## 9. 完整例子
+## 8. 完整例子
 
-### 9.1 native 最小程序
+### 8.1 native 最小程序
 
 ```scheme
 ;; 代码
@@ -496,7 +459,7 @@ label head，且前一个 block 必须以 `ends-block?` 的 item（`jal` / `j` /
     (place d (d table))))
 ```
 
-## 10. 这不是 GAS 文本汇编
+## 9. 这不是 GAS 文本汇编
 
 不支持、也不打算在这一层支持：
 
@@ -533,13 +496,13 @@ main:
 
 ---
 
-## 11. 维护点
+## 10. 维护点
 
 | 想改什么 | 改哪里 |
 | --- | --- |
 | form / name / chain / 地址表达式 | `sexp.rkt` |
 | label、数据宽度、字符串、数组 | `expand-data/expand.rkt` |
-| module / provide / require / 链解析 | `flatten/flatten.rkt` |
+| label 链整理 / 名字表 | `flatten/flatten.rkt` |
 | native 操作数计划 | `encode/syntax/native.rkt` |
 | 特殊指令形式（`fence` 等） | `encode/syntax/direct.rkt` |
 | 操作数种类（GPR / CSR / …） | `encode/syntax/operand*.rkt` |

@@ -26,23 +26,23 @@ racket integration-test.rkt
 | `helpers.rkt` | 读 layout / build / problem 的小工具，不含编译器逻辑 |
 | `sexp-test.rkt` | `form?` `name?` `path?` `normalize-path` `address-expr?` `as-items` |
 | `expand-data-test.rkt` | rich 数据 → `(value 宽度 值)` / `(bytes …)` / `(fill …)` / `(pad …)` |
-| `flatten-test.rkt` | `module` + `provide`/`require` + `prefix-in`/`rename-in`/`rename-out` |
+| `flatten-test.rkt` | label 链、同址多 label、重复链、module 拒绝 |
 | `insn-test.rkt` | 指令分类、目标位置、显式形式 arity |
 | `code-test.rkt` | `code`（blocks + falls）、前端 blockify、validate |
 | `layout-test.rkt` | `item-size`/`item-kind`/`form-range`、放置、对齐、anchors、problems、`hole` 段（`align` → `reserve`） |
 | `bind-labels-test.rkt` | anchors → symbols、phase、绝对地址、最终宽度/容量、problems 保留 |
 | `check-test.rkt` | 显式短/远形式、范围边界、`zero-scratch` / `bad-scratch`、`la-too-far`、check 不改布局 |
 | `encode-test.rkt` | 指令字、端序、全部原子指令、`fence`/`fence.tso`/`fence.i`、CSR、aq/rl、填充策略、`li`/`la-pcrel`/显式形式、`hole` 段（`size` 保留 + `bytes` 为空）、断言 |
-| `flow-test.rkt` | stage 表、依赖检查、`lower-code`/`validate`、`layout`/`check`、核心 `core-flow`（无 module/unit）、层组/选择器、`run-stage`、context 续跑 |
-| `unit-test.rkt` | 布局前接口：模块 provide、label kind；确认没有地址/offset |
-| `program-test.rkt` | 最终 `(program (internal …) (external …))`：modules / rich-data / functions / addresses |
-| `integration-test.rkt` | 规范例子逐字节、模块+数据、rich 数据、原子指令+fence、显式远形式、跨编译单元 label `require`、错误 |
+| `flow-test.rkt` | stage 表、依赖检查、`lower-code`/`validate`、`layout`/`check`、核心 `core-flow`（无 unit）、层组/选择器、`run-stage`、context 续跑 |
+| `unit-test.rkt` | 布局前接口：label 声明 / kind；确认没有地址/offset |
+| `program-test.rkt` | 最终 `(program (internal …) (external …))`：declarations / rich-data / functions / addresses |
+| `integration-test.rkt` | 规范例子逐字节、数据、rich 数据、原子指令+fence、显式远形式、跨编译单元 `externs`、错误 |
 
 ## 测试里刻意锁住的 s-exp 形状
 
 ```
 expand-data : (label …) (bytes …) (fill n b) (pad n) (value w v) (align n)
-flatten     : 输入的链 -> 完整链；module/provide/require 壳消失
+flatten     : label 链原样保留；名字表 = 链 -> 位置槽
 code        : (code (blocks (block <头链列表> item...) ...)
                     (falls (fall from to) ...))
 layout      : ((phase measured)
@@ -56,7 +56,6 @@ bind-labels : ((phase bound) (origin 基址) (segments ...) (anchors ...)
                (problems ...))
 build       : (build (link (base 基址) (symbol 链 地址) ...)
                      (provides 链 ...)
-                     [(label-provides ...)]                  ; 可选
                      [(unit ...)]                            ; 可选
                      (segment (name …) (kind …) (start …) (size …) (bytes #vu8…)) ...)
               核心 `core-flow` 只产 link / provides / segment；方括号字段只在对应层运行时出现。
@@ -64,7 +63,6 @@ link 文件   : link 表按 provides 过滤后单独写一个文件（link-file.
 
 输入侧（可省）: externs = 上一份的 link 表
               (link (base B) (symbol 链 地址) ...)        ; 地址已知
-              extern-label-provides = 上一份的 label-provides
               (link (base B) (symbol 链 #f) ...)          ; 地址未知 -> unlinked-external
 ```
 

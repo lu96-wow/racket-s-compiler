@@ -23,7 +23,6 @@
 ```racket
 (build (link (base B) (symbol 链 地址) …)
        (provides 链 …)
-       [(label-provides (module 链 (provide 外部链 绝对链) …) …)]   ; 可选
        [(unit …)]                                   ; 可选
        (segment (name …) (kind …) (start …) (size …) (bytes #vu8…)) …)
 ```

@@ -112,7 +112,6 @@
 (build
   (link (base B) (symbol 链 地址) ...)
   (provides 链 ...)
-  (label-provides ...)
   (unit ...)
   (segment (name c) (kind code) (start ...) (size ...) (bytes #vu8...))
   ...)
@@ -148,9 +147,9 @@
 ```
 
 需要 `(program …)` 壳或跨单元 `unit` 时再把这些可选层加进流，例如
-`'(core emit-program)`；需要 module 时加 `'module`。
+`'(core emit-program)`。
 
-`code` 形状见第 8 节。
+`code` 形状见第 7 节。
 
 ---
 
@@ -162,7 +161,7 @@ chain  := (name ...)        ; 非空
 form   := (head arg ...)    ; 真列表
 ```
 
-- label、模块的名字都用链。
+- label 的名字就是链。
 - `(label data table)` 表示链 `(data table)`，不是两个 label。
 - 裸原子只在少数位置被当作单节链；规范写法一律写链：
   `(jal x0 (end))`。
@@ -502,7 +501,7 @@ native 分支目标不固定在最后：
 
 - rich 名字 `b8` / `b32` / `bN-array` / `utf-string*` 在 `expand-data` 之后消失；
 - `reserve` 不是 rich 形式，只作为核心 `data-items` 输入；
-- `module` 壳会保留到 `flatten`。
+- `module` / `provide` / `require` 已删除。
 
 > **数据放 `rich-data` seed，不要混进 `program-items`。**  
 > `expand-data` 只展开 `rich-data`；如果 `(b32 ...)` / `(utf-stringz ...)` 出现在
@@ -511,49 +510,7 @@ native 分支目标不固定在最后：
 
 ---
 
-## 6. 模块、provide、require
-
-模块只影响名字，不影响指令、尺寸或地址。
-
-```scheme
-(module m
-  (provide f)
-  (provide (rename-out ((f fn))))
-  (provide *)
-
-  (require data)
-  (require (prefix-in d: data))
-  (require (rename-in data ((table tbl))))
-
-  (label f)
-  ...)
-```
-
-配对顺序：
-
-```scheme
-(rename-out (本地链 外部链) ...)
-(rename-in  外部链 (外部链 本地链) ...)
-```
-
-规则：
-
-- 默认私有；没有 `provide` 的 label 模块外引用不到。
-- label 在声明它的模块及子模块可见，内层遮蔽外层。
-- `require` 绑定在本模块及子模块可见。
-- 循环 `require` 允许；这里只是名字解析。
-- 同名冲突报错。
-- `provide` 可以 re-export `require` 进来的名字。
-- flatten 之后所有 label 和引用都是完整链，后续层看不到模块。
-
-label 使用模块子句；`provide *` 导出本模块直接声明的 label。
-
-> 同一个 `module` 不要同时出现在 `program-items` 和 `rich-data` 里；模块声明只应有一处。
-> 数据和代码需要分开时，用两个模块加 `require`，或者干脆不用模块。
-
----
-
-## 7. 段与 place：layout spec
+## 6. 段与 place：layout spec
 
 代码里没有 `.text` / `.data` / `.section`。段归属写在 layout spec：
 
@@ -606,9 +563,9 @@ label 使用模块子句；`provide *` 导出本模块直接声明的 label。
 
 ---
 
-## 8. `code` 契约
+## 7. `code` 契约
 
-### 8.1 形状
+### 7.1 形状
 
 ```scheme
 (code
@@ -626,13 +583,13 @@ label 使用模块子句；`provide *` 导出本模块直接声明的 label。
 - `falls` 只表达物理顺序 fallthrough；
 - 没有 `succ` / `root?` / CFG。
 
-### 8.2 谁产生
+### 7.2 谁产生
 
 - `lower-code`：从扁平 `program-items` 生成；
 - 前端直接 seed `code`；
 - 两者都行。`lower-code` 在同时看到 `code` 和 `program-items` 时优先使用 `code`。
 
-### 8.3 手工构造
+### 7.3 手工构造
 
 ```racket
 (require "riscv-compiler/code.rkt")
@@ -647,7 +604,7 @@ label 使用模块子句；`provide *` 导出本模块直接声明的 label。
    (list (make-fall 0 1))))
 ```
 
-### 8.4 校验
+### 7.4 校验
 
 `validate` 会检查显式控制转移的 arity/形状，例如：
 
@@ -656,9 +613,9 @@ label 使用模块子句；`provide *` 导出本模块直接声明的 label。
 
 ---
 
-## 9. 流水线 API
+## 8. 流水线 API
 
-### 9.1 seed
+### 8.1 seed
 
 常用 seed：
 
@@ -671,14 +628,12 @@ label 使用模块子句；`provide *` 导出本模块直接声明的 label。
 | `layout-spec` | 段 + place |
 | `externs` | 上一份的 `link` 表 |
 | `extern-units` | [可选] 上一份的 `unit` |
-| `extern-label-provides` | [可选] 跨单元 label 元数据 |
 
-### 9.2 stage
+### 8.2 stage
 
 当前 stage：
 
 ```text
-load-units
 expand-data
 flatten
 lower-code
@@ -694,7 +649,7 @@ emit-program
 默认流：
 
 ```scheme
-'(load-units expand-data flatten lower-code validate emit-unit
+'(expand-data flatten lower-code validate emit-unit
   layout check bind-labels encode emit-program)
 ```
 
@@ -710,14 +665,14 @@ core-flow = (validate layout check bind-labels encode)
 'core     = (validate layout check bind-labels encode)
 'data     = (expand-data)
 'lower    = (lower-code)
-'module   = (flatten)
-'frontend = (load-units expand-data flatten lower-code)
+'labels   = (flatten)
+'frontend = (expand-data flatten lower-code)
 'backend  = core-flow
 'all      = default-flow
 'full     = default-flow
 ```
 
-### 9.3 `run-flow` / `run-stage` / `compile`
+### 8.3 `run-flow` / `run-stage` / `compile`
 
 ```racket
 (run-flow target selector seeds-or-context)
@@ -736,9 +691,9 @@ core-flow = (validate layout check bind-labels encode)
 
 ---
 
-## 10. 产物
+## 9. 产物
 
-### 10.1 measured-layout
+### 9.1 measured-layout
 
 ```scheme
 ((phase measured)
@@ -753,7 +708,7 @@ core-flow = (validate layout check bind-labels encode)
 
 只有位置，没有绝对地址。
 
-### 10.2 bound-layout
+### 9.2 bound-layout
 
 ```scheme
 ((phase bound)
@@ -768,44 +723,41 @@ core-flow = (validate layout check bind-labels encode)
 
 绝对地址 = 段 `start` + 段内偏移。
 
-### 10.3 build
+### 9.3 build
 
 ```scheme
 (build
   (link (base B) (symbol 链 地址) ...)
   (provides 链 ...)
-  [(label-provides ...)]                  ; 只有 flatten 产出了模块导出才出现
   [(unit ...)]                            ; 只有跑了 emit-unit 才出现
   (segment (name ...) (kind ...) (start ...) (size ...) (bytes #vu8...))
   ...)
 ```
 
 - `link` / `provides` / `segment` 是核心产物；
-- `label-provides` / `unit` 是可选接口元数据，
-  没跑对应层时整行不出现；
+- `unit` 是可选接口元数据；没跑 `emit-unit` 时整行不出现；
 - `hole` 段 `bytes` 为空。
 
-### 10.4 program
+### 9.4 program
 
 ```scheme
 (program
   (internal
-    (modules (module main (base B) ...))
+    (declarations (label 链 kind) ...)     ; 只有跑了 emit-unit 才出现
     (rich-data ...)
     (functions (function (链 ...) (body item ...)) ...)
     (offsets (offset 链 相对偏移) ...))
   (external
-    (modules ...)
     (rich-data ...)
     (functions ...)
     (offsets ...)))
 ```
 
-绝对地址 = 项目根 module 的 `base` + `offsets` 里的偏移。
+offsets 里是相对 link 表 base 的偏移。
 
 ---
 
-## 11. 常见问题与 problems
+## 10. 常见问题与 problems
 
 `check` / `layout` / `bind-labels` 只把失败写进 `problems`，不抛异常；
 `encode` 遇到非空 `problems` 会拒绝出产物。
@@ -844,7 +796,7 @@ value-out-of-range
 
 ---
 
-## 12. 尺寸与范围速查
+## 11. 尺寸与范围速查
 
 | form | 尺寸 | 说明 |
 | --- | ---: | --- |
@@ -876,7 +828,7 @@ value-out-of-range
 
 ---
 
-## 13. 完整例子
+## 12. 完整例子
 
 ```racket
 #lang racket
@@ -921,7 +873,7 @@ value-out-of-range
 
 ---
 
-## 14. 当前边界
+## 13. 当前边界
 
 不支持：
 
@@ -941,7 +893,7 @@ value-out-of-range
 
 ---
 
-## 15. 文档索引
+## 14. 文档索引
 
 | 文档 | 内容 |
 | --- | --- |

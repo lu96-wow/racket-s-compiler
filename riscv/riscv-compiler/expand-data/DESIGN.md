@@ -14,7 +14,6 @@
 | `(bN-array n v…)` | `(fill n b)` 或若干 `(value w v)` |
 | `(utf-string "…")` / `(utf-stringz "…")` | `(bytes …)` |
 | `(label 链…)` / `(bytes …)` / `(fill n b)` / `(pad n)` / `(align n)` | 原样 |
-| `(module …)` | 递归展开数据侧，壳保留 |
 | 地址表达式 `(链)` / `(+ …)` / `(- …)` | 原样透传 |
 
 ## 设计思路

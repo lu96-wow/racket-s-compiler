@@ -26,16 +26,15 @@
 
 | 层 | 输入 | 输出 |
 | --- | --- | --- |
-| `load-units` | 可选 `extern-units`（+ 旧的外部元数据） | `extern-label-provides` |
 | `expand-data` | rich 数据 | 核心数据 item |
-| `flatten` | `program-items` + `data-items` (+ optional `externs` / `extern-label-provides`) | 完整链的 `program-items` + `data-items` + `names` + `exports` + `label-provides` + `module-requires` |
+| `flatten` | `program-items` + `data-items` | `program-items` + `data-items` + `names` |
 | `lower-code` | optional `program-items` + optional `code` | `code`（blocks + falls） |
 | `validate` | `code` | `code`（只检查） |
-| `emit-unit` | `code` + `data-items` (+ optional `label-provides` / `module-requires`) | 布局前 `unit` |
+| `emit-unit` | `code` + `data-items` | 布局前 `unit` |
 | `layout` | `code` + `data-items` + `layout-spec` | `measured-layout` |
 | `check` | `measured-layout` | `measured-layout`（追加 problems） |
-| `bind-labels` | `measured-layout` (+ optional `exports`) | `bound-layout` |
-| `encode` | `bound-layout` (+ optional `label-provides` / `unit`) | `build`（布局镜像） |
+| `bind-labels` | `measured-layout` | `bound-layout` |
+| `encode` | `bound-layout` (+ optional `unit`) | `build`（布局镜像） |
 | `emit-program` | `build` + `code` + `data-items` (+ optional `unit` / `extern-units` / `externs`) | `program`（最终 s-exp） |
 
 核心后端只含 `validate layout check bind-labels encode`；其余层是可选功能扩展，
@@ -60,11 +59,10 @@
 | bound-layout | `((phase bound) (origin …) (segments …) (anchors …) (symbols …) (link …) (provides …) (problems …))` |
 | `(link (base B) (symbol 链 地址) …)` | 对外的“名字 → 绝对地址”，`symbols` 的两列投影；输出里没有未解析项 |
 | `(la-pcrel-li-add rd tmp 链)` | 前端显式选择的远 PC 相对装载地址；`tmp` 必需；尺寸是**常量上界**，短出来的补 `nop` |
-| `(provides 链 …)` | 其中哪些名字是**对外**的。有 `flatten` 时是导出集合；没有时 `bind-labels` 按“全导出”算 |
-| `label-provides` | [可选] `(label-provides (module (a) (provide 外部链 绝对链) …) …)`；按模块的 label 导出表 |
-| `unit` | [可选] `(unit (format 1) (target …) (modules …) (declarations …))`；布局前接口 |
-| `program` | `(program (internal …) (external …))`；有 `unit` 时根 module 带 `(base B)`，offsets 存相对 base 的偏移 |
-| `build` | `(build (link …) (provides …) [(label-provides …)] [(unit …)] (segment …) …)`；方括号字段按可选层是否运行出现 |
+| `(provides 链 …)` | 本镜像里的全部 label 链 |
+| `unit` | [可选] `(unit (format 1) (target …) (declarations (label 链 kind) …))`；布局前接口 |
+| `program` | `(program (internal …) (external …))`；offsets 存相对 link 表 base 的偏移 |
+| `build` | `(build (link …) (provides …) [(unit …)] (segment …) …)`；方括号字段按可选层是否运行出现 |
 | link 文件 | `link-file.rkt` 把 link 按 provides 过滤后写成**单独一个文件**，形状同 `(link …)`，可直接当下一份的输入 |
 
 ## 输入侧：外部符号
@@ -77,7 +75,7 @@
       (symbol (lib g) #f))            ; 地址未知：现在报 unlinked-external
 ```
 
-用它的层：`flatten`（放行这些名字）、`check`（地址进距离判断 + 自检）。
+用它的层：`check`（地址进距离判断 + 自检）。
 `base` 只解析不参与算术；地址未知现在编不出来（没有 reloc 层）。
 
 ## 输入侧：unit
@@ -87,20 +85,7 @@
   (unit ...))
 ```
 
-`load-units` 把它转成现有的外部元数据；旧的 `extern-label-provides` 仍然可用。
-
-## 输入侧：外部 label provides
-
-`extern-label-provides` 接受上一份 build 的 `(label-provides …)` 字段，
-让 `require` 能绑定到别的编译单元：
-
-```scheme
-(extern-label-provides
-  (label-provides
-    (module (lib) (provide (f) (lib f)))))
-```
-
-地址仍由 `externs` 提供；`extern-label-provides` 只补模块/别名信息。
+`extern-units` 由 `emit-program` 用来生成 external 声明。
 
 ## 段 kind
 
