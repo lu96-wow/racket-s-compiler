@@ -18,16 +18,15 @@
 
 (check-equal? (stage-names)
               '(bind-labels check emit-program emit-unit encode expand-data
-                            expand-struct flatten layout load-units lower-code validate))
+                            flatten layout lower-code validate))
 
 (check-equal? (providers-of 'data-items) '(expand-data flatten))
-(check-equal? (providers-of 'program-items) '(expand-struct flatten))
+(check-equal? (providers-of 'program-items) '(flatten))
 (check-equal? (providers-of 'names) '(flatten))
 (check-equal? (providers-of 'program) '(emit-program))
 (check-equal? (providers-of 'code) '(lower-code validate))
 (check-equal? (providers-of 'measured-layout) '(check layout))
 (check-equal? (providers-of 'bound-layout) '(bind-labels))
-(check-equal? (providers-of 'structs) '(expand-struct))
 (check-equal? (providers-of 'unit) '(emit-unit))
 (check-equal? (providers-of 'build) '(encode))
 (check-equal? (providers-of 'nope) '())
@@ -35,11 +34,7 @@
 (check-equal? (stage-requires (hash-ref stage-table 'validate)) '(code))
 (check-equal? (stage-provides (hash-ref stage-table 'validate)) '(code))
 (check-equal? (stage-requires (hash-ref stage-table 'encode))
-              '(bound-layout
-                (optional structs)
-                (optional label-provides)
-                (optional struct-provides)
-                (optional unit)))
+              '(bound-layout (optional unit)))
 (check-equal? (stage-provides (hash-ref stage-table 'encode)) '(build))
 
 ;; stage 自带说明
@@ -48,8 +43,12 @@
               (format "doc for ~a" n)))
 
 (check-equal? default-flow
-              '(load-units expand-struct expand-data flatten lower-code validate emit-unit
+              '(expand-data flatten lower-code validate emit-unit
                 layout check bind-labels encode emit-program))
+
+;; 纯后端: 不包含 unit / program 壳。
+(check-equal? core-flow
+              '(validate layout check bind-labels encode))
 
 ;; ---------------------------------------------------------------------------
 ;; 简单跑一趟
@@ -116,17 +115,26 @@
 ;; 选择器 / 层组 / 单层
 ;; ---------------------------------------------------------------------------
 
-(check-equal? (group-names) '(all backend frontend))
+(check-equal? (group-names)
+              '(all backend core data frontend full labels lower))
 (check-equal? (hash-ref stage-groups 'frontend)
-              '(load-units expand-struct expand-data flatten lower-code))
-(check-equal? (hash-ref stage-groups 'backend)
-              '(validate emit-unit layout check bind-labels encode emit-program))
+              '(expand-data flatten lower-code))
+(check-equal? (hash-ref stage-groups 'backend) core-flow)
+(check-equal? (hash-ref stage-groups 'core) core-flow)
+(check-equal? (hash-ref stage-groups 'data) '(expand-data))
+(check-equal? (hash-ref stage-groups 'lower) '(lower-code))
 (check-equal? (hash-ref stage-groups 'all) default-flow)
+(check-equal? (hash-ref stage-groups 'full) default-flow)
 
 (check-equal? (select-stages 'validate) '(validate))
-(check-equal? (select-stages 'frontend) '(load-units expand-struct expand-data flatten lower-code))
-(check-equal? (select-stages '(frontend backend)) default-flow)
+(check-equal? (select-stages 'frontend)
+              '(expand-data flatten lower-code))
+(check-equal? (select-stages '(frontend backend))
+              '(expand-data flatten lower-code
+                validate layout check bind-labels encode))
+(check-equal? (select-stages 'core) core-flow)
 (check-equal? (select-stages 'all) default-flow)
+(check-equal? (select-stages 'full) default-flow)
 (check-equal? (select-stages '((expand-data flatten) (lower-code validate)))
               '(expand-data flatten lower-code validate))
 (check-equal? (select-stages '()) '())
@@ -139,6 +147,27 @@
 (check-equal? (build-bytes (flow-value grouped 'build) 'c)
               (build-bytes (flow-value ctx 'build) 'c))
 
+;; core: 纯后端只吃 code + data-items + layout-spec，不需要 program-items/rich-data
+(define core
+  (run-flow 'core (list (cons 'code (code-of simple-src))
+                        (cons 'data-items '())
+                        (cons 'layout-spec simple-spec))))
+(check-equal? (build-bytes (flow-value core 'build) 'c)
+              (build-bytes (flow-value ctx 'build) 'c))
+(check-equal? (map car (cdr (flow-value core 'build)))
+              '(link provides segment))
+(check-false (hash-has-key? core 'unit))
+(check-false (hash-has-key? core 'names))
+
+;; core + emit-program: 没有 unit 时不输出 declarations。
+(define core-program
+  (flow-value (run-flow '(core emit-program)
+                        (list (cons 'code (code-of simple-src))
+                              (cons 'data-items '())
+                              (cons 'layout-spec simple-spec)))
+              'program))
+(check-false (assoc 'declarations (cdr (cadr core-program))))
+
 ;; 片段串联：前一段的 context 直接当下一段的 seed
 (define front (run-flow 'frontend simple-seeds))
 (check-true (hash-has-key? front 'program-items))
@@ -147,6 +176,9 @@
 (define back (run-flow 'backend front))
 (check-equal? (build-bytes (flow-value back 'build) 'c)
               (build-bytes (flow-value ctx 'build) 'c))
+;; backend 不再自带 emit-unit/emit-program
+(check-false (hash-has-key? back 'unit))
+(check-false (hash-has-key? back 'program))
 
 ;; run-stage: 只跑一层，只返回这一层 provides 的值
 (define expand-only
@@ -156,10 +188,10 @@
 
 (define flatten-only
   (run-stage 'flatten
-             (list (cons 'program-items '((module a (provide f) (label f))))
+             (list (cons 'program-items '((label f)))
                    (cons 'data-items '()))))
 (check-equal? (sort (hash-keys flatten-only) symbol<?)
-              '(data-items exports label-provides module-requires names program-items))
+              '(data-items names program-items))
 
 (check-equal? (sort (hash-keys (run-stage 'validate front)) symbol<?) '(code))
 

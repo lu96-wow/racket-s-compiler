@@ -67,35 +67,29 @@
 (check-equal? (layout-problems (flow-value doc-out 'bound-layout)) '())
 
 ;; ---------------------------------------------------------------------------
-;; 模块 + 数据侧地址字: flatten / expand-data / lower-code 一起工作
+;; 数据侧地址字: flatten / expand-data / lower-code 一起工作
 ;; ---------------------------------------------------------------------------
 
 (define mod-prog
-  '((module p
-      (provide f)
-      (require d)
-      (label main)
-      (la-pcrel t0 (table))
-      (ld t1 t0 0)
-      (jalr ra t1 0)
-      (jalr x0 ra 0)
-      (label f)
-      (addi a0 a0 1)
-      (jalr x0 ra 0))))
+  '((label main)
+    (la-pcrel t0 (d table))
+    (ld t1 t0 0)
+    (jalr ra t1 0)
+    (jalr x0 ra 0)
+    (label f)
+    (addi a0 a0 1)
+    (jalr x0 ra 0)))
 
 (define mod-rich
-  '((module d
-      (provide (rename-out ((d table) table)))
-      (require p)
-      (label d table)
-      (b64 (f))
-      (utf-stringz "hi"))))
+  '((label d table)
+    (b64 (f))
+    (utf-stringz "hi")))
 
 (define mod-spec
   '((segments (segment (name c) (kind code) (start #x100000) (end #x100FFF) (align 16))
               (segment (name d) (kind data) (start #x200000) (end #x200FFF) (align 8)))
-    (place c (p main) (p f))
-    (place d (d d table))))
+    (place c (main) (f))
+    (place d (d table))))
 
 (define mod-out
   (run-flow default-flow
@@ -103,7 +97,7 @@
                   (cons 'program-items mod-prog)
                   (cons 'layout-spec mod-spec))))
 
-(check-equal? (hash-ref (flow-value mod-out 'names) '(p f)) 1)
+(check-equal? (hash-ref (flow-value mod-out 'names) '(f)) 1)
 
 (define mod-build (flow-value mod-out 'build))
 (check-equal? (build-size mod-build 'c) 28)
@@ -113,7 +107,7 @@
               '(#x14 #x00 #x10 #x00 #x00 #x00 #x00 #x00
                 #x68 #x69 #x00))
 
-;; 指向代码里 (p f) 的地址: main 之后 offset 20
+;; 指向代码里 (f) 的地址: main 之后 offset 20
 (check-equal? (build-bytes mod-build 'c)
               (append (list #x97 #x02 #x10 #x00       ; auipc t0, 0x100
                             #x93 #x82 #x02 #x00)      ; addi t0, t0, 0
@@ -294,60 +288,51 @@
                 (symbol (bss-end) b 32 #x2020)))
 
 ;; ---------------------------------------------------------------------------
-;; 跨编译单元: label-provides + externs 让 require 也能用
+;; 跨编译单元: externs 提供外部 label 地址
 ;; ---------------------------------------------------------------------------
 
 (define xproj-a-spec
   '((segments (segment (name c) (kind code) (start #x1000) (end #x1100) (align 4)))
-    (place c (a f))))
+    (place c (f))))
 
 (define xproj-a
   (flow-value
    (run-flow default-flow
-             (list (cons 'program-items
-                         '((module a (provide f) (label f) (jalr x0 ra 0))))
+             (list (cons 'program-items '((label f) (jalr x0 ra 0)))
                    (cons 'rich-data '())
                    (cons 'layout-spec xproj-a-spec)))
    'build))
 
 (define xproj-b-spec
   '((segments (segment (name c) (kind code) (start #x2000) (end #x2100) (align 4)))
-    (place c (b main))))
+    (place c (main))))
 
 (define xproj-b
   (flow-value
    (run-flow default-flow
              (list (cons 'externs (list (build-link xproj-a)))
-                   (cons 'extern-label-provides
-                         (cdr (build-label-provides xproj-a)))
                    (cons 'program-items
-                         '((module b (require a) (label main) (jal x0 (f)))))
+                         '((label main) (jal x0 (f))))
                    (cons 'rich-data '())
                    (cons 'layout-spec xproj-b-spec)))
    'build))
 
 (check-equal? (build-bytes xproj-b 'c)
-              '(111 240 15 128))       ; jal x0, (a f): 0x2000 -> 0x1000
-(check-equal? (build-provides xproj-b) '(provides (b main)))
-(check-equal? (build-label-provides xproj-b)
-              '(label-provides
-                (module (b))))
+              '(111 240 15 128))       ; jal x0, (f): 0x2000 -> 0x1000
+(check-equal? (build-provides xproj-b) '(provides (main)))
 
-;; 用 extern-units 走同一个例子：不再单独传 extern-label-provides。
+;; 用 extern-units 走同一个例子。
 (define xproj-b-unit
   (flow-value
    (run-flow default-flow
              (list (cons 'extern-units (list (build-unit xproj-a)))
                    (cons 'externs (list (build-link xproj-a)))
-                   (cons 'program-items
-                         '((module b (require a) (label main) (jal x0 (f)))))
+                   (cons 'program-items '((label main) (jal x0 (f))))
                    (cons 'rich-data '())
                    (cons 'layout-spec xproj-b-spec)))
    'build))
 
 (check-equal? (build-bytes xproj-b-unit 'c) '(111 240 15 128))
-(check-equal? (build-label-provides xproj-b-unit)
-              (build-label-provides xproj-b))
 
 ;; ---------------------------------------------------------------------------
 ;; 错误: 未定义目标 / 空槽 不允许出产物

@@ -68,7 +68,6 @@
 
 ```text
 frontend / lower
-  -> expand-struct          ; struct 布局 + 静态数据 + 字段访问展开
   -> expand-data
   -> flatten
   -> lower-code          ; 前端结构: blocks + falls

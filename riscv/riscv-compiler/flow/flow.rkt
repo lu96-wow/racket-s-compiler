@@ -4,11 +4,15 @@
 ;;; 构建流: 用一张 stage 表 + 一个名字列表把各层串起来。
 ;;;
 ;;;   (run-flow target
-;;;             (list 'expand-struct 'expand-data 'flatten 'lower-code 'validate
+;;;             (list 'expand-data 'flatten 'lower-code 'validate
 ;;;                   'emit-unit 'layout 'check 'bind-labels 'encode 'emit-program)
 ;;;             '((rich-data . …) (program-items . …) (layout-spec . …)))
 ;;;
 ;;;   输入是 canonical native；没有可选别名层。
+;;;
+;;;   核心后端只有 validate → layout → check → bind-labels → encode（见 core-flow），
+;;;   输入 code + data-items + layout-spec。flatten / emit-unit / emit-program
+;;;   是**可选功能层**：只有需要 label 名字表或跨单元接口时才加进流。
 ;;;
 ;;; 每个 stage 声明两件事:
 ;;;   requires : 跑之前"在途值"里必须有哪些名字
@@ -24,9 +28,8 @@
 ;;;
 ;;; stage 名字是契约；目录名现在也叫这个，但**流只认名字**，不认目录结构。
 
-(require (only-in "../struct/struct.rkt" expand-struct-inputs layout-extern-struct-decls)
-         (only-in "../program.rkt" make-program)
-         (only-in "../unit.rkt" make-unit parse-units unit-target unit->struct-decls unit->label-provides unit->struct-provides)
+(require (only-in "../program.rkt" make-program)
+         (only-in "../unit.rkt" make-unit)
          (only-in "../expand-data/expand.rkt" expand-data)
          (only-in "../flatten/flatten.rkt" flatten-inputs)
          (only-in "../externs.rkt" extern-names extern-rows)
@@ -49,30 +52,25 @@
          run-stage
          compile
          flow-value
+         core-flow
          default-flow)
 
 ;; ---------------------------------------------------------------------------
 ;; 在途值（名字就是契约）
 ;;
-;;   rich-data      人写的 rich 数据（expand-struct / expand-data 的输入）
-;;   structs        结构体定义 + 布局信息（expand-struct 的输出）
-;;   extern-structs 上一份 build 的 structs 元数据（跨编译单元的输入）
-;;   extern-units   上一份 build 的 unit（布局前接口，跨编译单元 require/provide）
-;;   struct-provides struct 的 provide 表（模块 -> 外部名/绝对名）
-;;   unit            布局前接口（名字 / 可见性 / 类型 / struct 声明，无地址）
-;;   extern-struct-provides 上一份 build 的 struct-provides（跨单元 require 用）
-;;   label-provides label 的 provide 表（模块 -> 外部名/绝对名）
-;;   extern-label-provides 上一份 build 的 label-provides（跨单元 require 用）
+;;   rich-data      人写的 rich 数据（expand-data 的输入）
+;;   extern-units   上一份 build 的 unit（布局前接口）                    [可选]
+;;   unit            布局前接口（label 声明 / 类型）                      [可选]
 ;;   data-items     核心数据 item（label / bytes / fill / value / align / pad）
-;;   program-items  扁平的程序 item（可以是 (module …) 嵌套）
-;;   names          flatten 建的名字表（链 -> 位置）
-;;   exports        flatten 记下的导出集合（绝对链列表，或 'all）
+;;   program-items  扁平的程序 item（label 链直接是最终名字）
+;;   names          flatten 建的名字表（链 -> 位置）                       [可选]
 ;;   code           前端产出的 (code (blocks ...) (falls ...))
 ;;   measured-layout 度量/检查产物（segments + anchors + problems）
 ;;   bound-layout    绑定产物（segments + anchors + symbols + problems）
-;;   build           最终产物 (build (link …) (provides …) (structs …) (segment …) …)
+;;   build           最终产物；核心是 link + provides + segment，unit 按需出现
 ;;
-;;   外部输入（seed）：code / rich-data / program-items / data-items / layout-spec
+;;   外部输入（seed）：code / data-items / layout-spec
+;;   前端便利 seed（可选）：rich-data / program-items / externs
 ;; ---------------------------------------------------------------------------
 
 (struct stage (name requires provides run doc) #:transparent)
@@ -85,49 +83,6 @@
 
 (define stage-table
   (hash
-   'load-units
-   (stage 'load-units
-          '((optional extern-units)
-            (optional extern-structs)
-            (optional extern-struct-provides)
-            (optional extern-label-provides))
-          '(extern-structs extern-struct-provides extern-label-provides)
-          (lambda (target in)
-            (define units (parse-units (hash-ref in 'extern-units '())))
-            (for ([u (in-list units)])
-              (unless (eq? (unit-target u) (target-xlen target))
-                (error 'load-units "unit target ~a 和当前 target ~a 不一致"
-                       (unit-target u) (target-xlen target))))
-            (hash 'extern-structs
-                  (append (hash-ref in 'extern-structs '())
-                          (layout-extern-struct-decls target (unit->struct-decls units)))
-                  'extern-struct-provides
-                  (append (hash-ref in 'extern-struct-provides '())
-                          (unit->struct-provides units))
-                  'extern-label-provides
-                  (append (hash-ref in 'extern-label-provides '())
-                          (unit->label-provides units))))
-          "加载 extern-units：struct 声明按当前 target 重新布局；provide 表转成现有输入")
-
-   'expand-struct
-   (stage 'expand-struct
-          '(program-items rich-data
-                          (optional extern-structs)
-                          (optional extern-struct-provides))
-          '(program-items rich-data structs struct-provides)
-          (lambda (target in)
-            (define-values (program rich structs struct-provides)
-              (expand-struct-inputs target
-                                    (hash-ref in 'program-items)
-                                    (hash-ref in 'rich-data)
-                                    (hash-ref in 'extern-structs '())
-                                    (hash-ref in 'extern-struct-provides '())))
-            (hash 'program-items program
-                  'rich-data rich
-                  'structs structs
-                  'struct-provides struct-provides))
-          "结构体: 布局 + 静态数据 + 字段访问展开（前端层，不依赖 layout）")
-
    'expand-data
    (stage 'expand-data '(rich-data) '(data-items)
           (lambda (_target in) (hash 'data-items (expand-data (hash-ref in 'rich-data))))
@@ -135,26 +90,16 @@
 
    'flatten
    (stage 'flatten
-          '(program-items data-items
-                          (optional externs)
-                          (optional struct-provides)
-                          (optional extern-label-provides))
-          '(program-items data-items names exports label-provides module-requires)
+          '(program-items data-items)
+          '(program-items data-items names)
           (lambda (_target in)
-            (define-values (outs names exports label-provides module-requires)
+            (define-values (outs names)
               (flatten-inputs (list (hash-ref in 'program-items)
-                                    (hash-ref in 'data-items))
-                              #:externs (let ([e (hash-ref in 'externs '())])
-                                          (if (null? e) '() (extern-names e)))
-                              #:extern-provides (hash-ref in 'extern-label-provides '())
-                              #:struct-provides (hash-ref in 'struct-provides '())))
+                                    (hash-ref in 'data-items))))
             (hash 'program-items (list-ref outs 0)
                   'data-items (list-ref outs 1)
-                  'names names
-                  'exports exports
-                  'label-provides label-provides
-                  'module-requires module-requires))
-          "模块展平 + 链式查表（程序和数据共享一张名字表）；顺带记下导出集合")
+                  'names names))
+          "label 链整理 + 名字表（程序和数据共享一张表）；没有 module")
 
    'lower-code
    (stage 'lower-code '((optional program-items) (optional code)) '(code)
@@ -174,22 +119,14 @@
 
    'emit-unit
    (stage 'emit-unit
-          '(code data-items
-                 (optional structs)
-                    (optional label-provides)
-                    (optional struct-provides)
-                    (optional module-requires))
+          '(code data-items)
           '(unit)
           (lambda (target in)
             (hash 'unit
                   (make-unit target
                              (hash-ref in 'code)
-                             (hash-ref in 'data-items)
-                             (hash-ref in 'structs '())
-                             (hash-ref in 'label-provides '())
-                             (hash-ref in 'struct-provides '())
-                             (hash-ref in 'module-requires '()))))
-          "布局前接口: 名字 / 模块可见性 / label kind / struct 声明；不含地址/offset")
+                             (hash-ref in 'data-items))))
+          "布局前接口: label 声明 / label kind；不含地址/offset")
 
    'layout
    (stage 'layout '(code data-items layout-spec (optional externs))
@@ -211,29 +148,20 @@
           "显式形式检查: 目标/范围/scratch/近 la；只报 problems，不改尺寸")
 
    'bind-labels
-   (stage 'bind-labels '(measured-layout (optional exports)) '(bound-layout)
+   (stage 'bind-labels '(measured-layout) '(bound-layout)
           (lambda (_target in)
-            ;; exports 可选: 没跑 flatten 时按“全导出”算(手搓 measured-layout 的场景)
             (hash 'bound-layout
-                  (bind-labels (hash-ref in 'measured-layout)
-                               (hash-ref in 'exports 'all))))
+                  (bind-labels (hash-ref in 'measured-layout))))
           "地址绑定: anchors -> symbols（偏移 -> 绝对地址）+ link/provides + 宽度/容量检查")
 
    'encode
    (stage 'encode
-          '(bound-layout
-            (optional structs)
-            (optional label-provides)
-            (optional struct-provides)
-            (optional unit))
+          '(bound-layout (optional unit))
           '(build)
           (lambda (target in)
             (hash 'build
                   (encode-layout target
                                  (hash-ref in 'bound-layout)
-                                 #:structs (hash-ref in 'structs '())
-                                 #:label-provides (hash-ref in 'label-provides '())
-                                 #:struct-provides (hash-ref in 'struct-provides '())
                                  #:unit (hash-ref in 'unit '()))))
           "编码: bound-layout -> (build …)；有 problem 就拒绝出产物")
 
@@ -265,9 +193,14 @@
           (stage-name st))
         symbol<?))
 
-;; 默认流: canonical native。
+;; 核心后端: 只吃 code + data-items + layout-spec，不认 unit。
+(define core-flow
+  '(validate layout check bind-labels encode))
+
+;; 默认流: 核心后端 + 全部可选功能层（label 名字表 / 跨单元接口 / program 壳）。
+;; 可选层不写进流就等于关闭；默认保留是为了兼容完整流水线的调用方。
 (define default-flow
-  '(load-units expand-struct expand-data flatten lower-code validate emit-unit layout check bind-labels encode emit-program))
+  '(expand-data flatten lower-code validate emit-unit layout check bind-labels encode emit-program))
 
 ;; ---------------------------------------------------------------------------
 ;; 选择器: 层名 / 层组 / 任意片段
@@ -275,11 +208,22 @@
 
 ;; 层组 = 常用片段的预定义列表。组名不能和层名重名。
 ;; 组里只写层名; 想临时组合就直接写列表, 不必先定义组。
+;;
+;; 核心后端和后端组都只含尺寸/地址/编码层；下面这些是**可选功能**：
+;;   data   = expand-data       rich 数据 -> 核心 data item
+;;   lower  = lower-code        扁平 item -> code
+;;   labels  = flatten          label 链整理 + 名字表
+;;   (emit-unit / emit-program 是跨单元接口与最终 program 壳，按需单写)
 (define stage-groups
   (hash
-   'frontend '(load-units expand-struct expand-data flatten lower-code)
-   'backend  '(validate emit-unit layout check bind-labels encode emit-program)
-   'all      default-flow))
+   'core     core-flow
+   'data     '(expand-data)
+   'lower    '(lower-code)
+   'labels   '(flatten)
+   'frontend '(expand-data flatten lower-code)
+   'backend  core-flow
+   'all      default-flow
+   'full     default-flow))
 
 (define (group-names)
   (sort (hash-keys stage-groups) symbol<?))

@@ -217,7 +217,6 @@ v ∈ [-2^(8w-1), 2^(8w))
 `expand-data` 不认识它，也不会展开它；需要时看 [`SYNTAX.md`](SYNTAX.md) 的
 `inline-data` 一节。
 
-> 结构体语法（`struct` / `struct-data` / `struct-load`）见 [`STRUCT.md`](STRUCT.md)。
 
 ## 5. module 壳
 

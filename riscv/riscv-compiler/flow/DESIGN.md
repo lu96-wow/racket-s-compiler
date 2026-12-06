@@ -7,56 +7,64 @@
 
 ## 相关 s-exp / 在途值
 
-| 名字 | 形状 | 谁产 |
-| --- | --- | --- |
-| `rich-data` | rich 数据 | seed / `expand-struct` |
-| `extern-units` | 上一份 build 的 unit（布局前接口） | seed |
-| `structs` | struct 定义 + 布局 | `expand-struct` |
-| `extern-structs` | 上一份 build / structs 元数据（跨编译单元输入） | seed |
-| `extern-struct-provides` | 上一份 build 的 struct-provides | seed |
-| `struct-provides` | 按模块的 struct provide 表 | `expand-struct` |
-| `extern-label-provides` | 上一份 build 的 label-provides | seed |
-| `label-provides` | 按模块的 label provide 表 | `flatten` |
-| `data-items` | 核心数据 item | `expand-data` / `flatten` / seed |
-| `program-items` | 扁平程序 item（native） | seed / `expand-struct` / `flatten` |
-| `names` | 完整链 → 位置 | `flatten` |
-| `code` | `(code (blocks …) (falls …))` | `lower-code` / seed |
-| `unit` | 布局前接口：模块 provide + label kind + struct 声明 | `emit-unit` |
-| `measured-layout` | segments + anchors + problems | `layout` / `check` |
-| `bound-layout` | measured + symbols | `bind-labels` |
-| `build` | link + provides + structs + label/struct provides + unit + 每段字节 | `encode` |
-| `program` | `(program (internal …) (external …))`；根 module 带 base，offsets 是相对地址 | `emit-program` |
+| 名字 | 形状 | 谁产 | 类别 |
+| --- | --- | --- | --- |
+| `rich-data` | rich 数据 | seed | 可选 |
+| `extern-units` | 上一份 build 的 unit（布局前接口） | seed | 可选 |
+| `extern-label-provides` | 上一份 build 的 label-provides | seed | 可选 |
+| `label-provides` | 按模块的 label provide 表 | `flatten` | 可选 |
+| `data-items` | 核心数据 item | `expand-data` / `flatten` / seed | 核心 |
+| `program-items` | 扁平程序 item（native） | seed / `flatten` | 可选 |
+| `names` | 完整链 → 位置 | `flatten` | 可选 |
+| `code` | `(code (blocks …) (falls …))` | `lower-code` / seed | 核心 |
+| `unit` | 布局前接口：模块 provide + label kind | `emit-unit` | 可选 |
+| `measured-layout` | segments + anchors + problems | `layout` / `check` | 核心 |
+| `bound-layout` | measured + symbols | `bind-labels` | 核心 |
+| `build` | link + provides + 可选的 label-provides / unit + 每段字节 | `encode` | 核心 |
+| `program` | `(program (internal …) (external …))`；根 module 带 base，offsets 是相对地址 | `emit-program` | 可选 |
 
 ## stage 表
 
-| stage | requires | provides |
-| --- | --- | --- |
-| `load-units` | (`optional extern-units`)（+ 旧外部元数据） | `extern-structs` `extern-struct-provides` `extern-label-provides` |
-| `expand-struct` | `program-items` `rich-data` (`optional extern-structs`) (`optional extern-struct-provides`) | `program-items` `rich-data` `structs` `struct-provides` |
-| `expand-data` | `rich-data` | `data-items` |
-| `flatten` | `program-items` `data-items` (`optional externs`) (`optional struct-provides`) (`optional extern-label-provides`) | `program-items` `data-items` `names` `exports` `label-provides` `module-requires` |
-| `lower-code` | (`optional program-items`) (`optional code`) | `code` |
-| `validate` | `code` | `code` |
-| `emit-unit` | `code` `data-items` (`optional structs`) (`optional label-provides`) (`optional struct-provides`) (`optional module-requires`) | `unit` |
-| `layout` | `code` `data-items` `layout-spec` (`optional externs`) | `measured-layout` |
-| `check` | `measured-layout` | `measured-layout` |
-| `bind-labels` | `measured-layout` (`optional exports`) | `bound-layout` |
-| `encode` | `bound-layout` (`optional structs`) (`optional label-provides`) (`optional struct-provides`) (`optional unit`) | `build` |
-| `emit-program` | `build` `code` `data-items` (`optional unit`) (`optional extern-units`) (`optional externs`) | `program`（最终 s-exp） |
+| stage | requires | provides | 类别 |
+| --- | --- | --- | --- |
+| `load-units` | (`optional extern-units`) (`optional extern-label-provides`) | `extern-label-provides` | 可选 |
+| `expand-data` | `rich-data` | `data-items` | 可选 |
+| `flatten` | `program-items` `data-items` (`optional externs`) (`optional extern-label-provides`) | `program-items` `data-items` `names` `exports` `label-provides` `module-requires` | 可选 |
+| `lower-code` | (`optional program-items`) (`optional code`) | `code` | 可选 |
+| `validate` | `code` | `code` | 核心 |
+| `emit-unit` | `code` `data-items` (`optional label-provides` / `module-requires`) | `unit` | 可选 |
+| `layout` | `code` `data-items` `layout-spec` (`optional externs`) | `measured-layout` | 核心 |
+| `check` | `measured-layout` | `measured-layout` | 核心 |
+| `bind-labels` | `measured-layout` (`optional exports`) | `bound-layout` | 核心 |
+| `encode` | `bound-layout` (`optional label-provides` / `unit`) | `build` | 核心 |
+| `emit-program` | `build` `code` `data-items` (`optional unit` / `extern-units` / `externs`) | `program`（最终 s-exp） | 可选 |
 
 ## 层组
 
 | 组名 | 展开 |
 | --- | --- |
-| `frontend` | `load-units expand-struct expand-data flatten lower-code` |
-| `backend` | `validate emit-unit layout check bind-labels encode emit-program` |
-| `all` | `default-flow` |
+| `core` | `validate layout check bind-labels encode` |
+| `data` | `expand-data` |
+| `lower` | `lower-code` |
+| `module` | `flatten` |
+| `frontend` | `load-units expand-data flatten lower-code` |
+| `backend` | `core` |
+| `all` / `full` | `default-flow` |
 
-默认流：
+默认流（全部可选功能都打开）：
 
 ```racket
-'(load-units expand-struct expand-data flatten lower-code validate emit-unit layout check bind-labels encode emit-program)
+'(load-units expand-data flatten lower-code validate emit-unit layout check bind-labels encode emit-program)
 ```
+
+纯后端流：
+
+```racket
+core-flow = '(validate layout check bind-labels encode)
+```
+
+`core-flow` 只吃 `code` + `data-items` + `layout-spec`；不跑可选层时，
+`encode` 不会往 `build` 里写空的 `label-provides` / `unit` 字段。
 
 ## 硬边界
 
@@ -74,4 +82,5 @@
 10. **谁产生 item，谁负责尺寸**；中间层不替 encode 做指令合法性检查。
 11. **native 是唯一编码方言**：`encode` 只认 `instruction-info-operands` 顺序。
 12. **形式选择也在前端**：后端不根据距离挑短/长形式。
-13. **`expand-struct` 在 `layout` 之前**：struct 展开会改数据尺寸并生成 code item；它不依赖最终地址。
+13. **可选功能不反向依赖核心**：`core-flow` 只要求 `code` / `data-items` / `layout-spec`；
+    module / unit / program 只在对应层被选进流时参与，缺失时核心层不得报错。

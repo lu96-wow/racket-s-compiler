@@ -5,18 +5,17 @@
 > 本文完整描述两件事：
 >
 > 1. **怎么把数据交给 `riscv-compiler`**（API、seed、流水线、驱动方式）；
-> 2. **它能接受的数据表面语法**（rich-data、核心 data item、struct、layout spec、外部符号）。
+> 2. **它能接受的数据表面语法**（rich-data、核心 data item、layout spec、外部符号）。
 >
 > 代码指令的表面语法不在本文范围；见 `riscv/riscv-compiler/SYNTAX.md` 与 `USAGE.md`。
 >
 > 本文以仓库当前实现为准，示例均已在本机跑过。对应源码：
 >
 > - `riscv/riscv-compiler/expand-data/expand.rkt`
-> - `riscv/riscv-compiler/struct/struct.rkt`
 > - `riscv/riscv-compiler/layout/layout.rkt`
 > - `riscv/riscv-compiler/flow/flow.rkt`
 >
-> 原始分层文档：`USAGE.md`、`RICH-DATA.md`、`STRUCT.md`、`DATA.md`、`IR.md`。
+> 原始分层文档：`USAGE.md`、`RICH-DATA.md`、`DATA.md`、`IR.md`。
 
 ---
 
@@ -28,15 +27,14 @@
 4. [通用 s-expression 约定](#4-通用-s-expression-约定)
 5. [数据表面语法：rich-data](#5-数据表面语法rich-data)
 6. [核心数据 item](#6-核心数据-item)
-7. [struct：具名布局与静态数据](#7-struct具名布局与静态数据)
-8. [段与 layout-spec](#8-段与-layout-spec)
-9. [名字、模块、外部符号](#9-名字模块外部符号)
-10. [产物读取](#10-产物读取)
-11. [错误与 problems](#11-错误与-problems)
-12. [尺寸、值域、对齐速查](#12-尺寸值域对齐速查)
-13. [限制与不支持项](#13-限制与不支持项)
-14. [完整示例](#14-完整示例)
-15. [文件索引](#15-文件索引)
+7. [段与 layout-spec](#7-段与-layout-spec)
+8. [名字、模块、外部符号](#8-名字模块外部符号)
+9. [产物读取](#9-产物读取)
+10. [错误与 problems](#10-错误与-problems)
+11. [尺寸、值域、对齐速查](#11-尺寸值域对齐速查)
+12. [限制与不支持项](#12-限制与不支持项)
+13. [完整示例](#13-完整示例)
+14. [文件索引](#14-文件索引)
 
 ---
 
@@ -56,28 +54,30 @@
 
 ### 1.2 数据相关流水线
 
+完整流: `flatten` / `emit-unit` / `emit-program` 是**可选功能**，
+核心后端只有 `validate -> layout -> check -> bind-labels -> encode`（输入
+`code` + `data-items` + `layout-spec`）。
+
 ```text
-rich-data + program-items
-  -> expand-struct      ; struct 定义 / 静态数据 / 字段访问展开
-  -> expand-data        ; rich 数据 -> 核心 data item
-  -> flatten            ; module / provide / require 名字解析
-  -> lower-code         ; 扁平 item -> code(blocks + falls)
-  -> validate           ; 显式形式 arity/形状
-  -> emit-unit          ; 布局前接口
-  -> layout             ; 段、对齐、偏移、anchors
-  -> check              ; 目标/范围/scratch 检查
-  -> bind-labels        ; 绝对地址、link、宽度/容量
-  -> encode             ; 字节
-  -> emit-program       ; 最终 (program …)
+[可选] rich-data + program-items
+  -> [可选] expand-data        ; rich 数据 -> 核心 data item
+  -> [可选] flatten            ; module / provide / require 名字解析
+  -> [可选] lower-code         ; 扁平 item -> code(blocks + falls)
+  -> validate                  ; 显式形式 arity/形状
+  -> [可选] emit-unit          ; 布局前接口
+  -> layout                    ; 段、对齐、偏移、anchors
+  -> check                     ; 目标/范围/scratch 检查
+  -> bind-labels               ; 绝对地址、link、宽度/容量
+  -> encode                    ; 字节
+  -> [可选] emit-program       ; 最终 (program …)
 ```
 
-数据只走其中几层：
+数据只走其中几层（`module` 可选）：
 
 ```text
 rich-data
-  -> expand-struct
   -> expand-data
-  -> flatten
+  -> [可选] flatten
   -> layout
   -> check
   -> bind-labels
@@ -93,9 +93,8 @@ rich-data
 
 - 定宽整数、数组、UTF-8 字符串、对齐；
 - 地址表达式（label 地址、加、减）；
-- `struct` 布局、静态数据、`sizeof` / `offsetof`、字段 load/store；
 - 模块 `provide` / `require` / `prefix-in` / `rename-in` / `rename-out`；
-- 外部符号 link 表、跨编译单元的 struct/label 元数据；
+- 外部符号 link 表、跨编译单元的 label 元数据；
 - 段 `code` / `data` / `hole`；
 - 数据段字节输出。
 
@@ -104,7 +103,7 @@ rich-data
 - 读取源文件、命令行入口（核心是库；驱动要自己写）；
 - 外部二进制文件内嵌（没有 `incbin`；需前端自己变成 `(bytes …)`）；
 - ELF / 重定位 / 动态链接；
-- bitfield、union、packed、显式字段 offset、动态数组下标；
+- 具名结构体布局 / 字段访问、显式字段 offset、动态数组下标；
 - 自动短/远形式选择、自动 relaxation。
 
 ---
@@ -177,9 +176,9 @@ rich-data
     (jalr x0 ra 0)))
 
 (define rich-data
-  '((struct (point) (x b32) (y b32))
-    (label table)
-    (struct-data point (x 1) (y 2))
+  '((label table)
+    (b32 1)
+    (b32 2)
     (utf-stringz "ok")))
 
 (define layout-spec
@@ -248,21 +247,19 @@ rich-data
 
 | seed | 内容 | 谁产出 / 谁消费 |
 | --- | --- | --- |
-| `rich-data` | 人写的数据定义 | seed → `expand-struct` / `expand-data` |
+| `rich-data` | 人写的数据定义 | seed → `expand-data` |
 | `data-items` | 核心数据 item | `expand-data` / seed → `flatten` / `layout` |
-
-> 注意：默认流里 `expand-data` 会用 `rich-data` 的结果 **覆盖** `data-items`。
-> 如果你要直接给核心 `data-items`（例如带 `reserve` 的 hole 段），要么
-> 不给 `rich-data` 并跳过 `expand-struct` / `expand-data`，要么把两者写成
-> 同一个数据流，别指望 seed 里的 `data-items` 和 `rich-data` 合并。
 | `program-items` | 扁平程序 item | seed / `flatten` |
 | `code` | `(code (blocks …) (falls …))` | `lower-code` / seed |
 | `layout-spec` | 段 + `place` | seed → `layout` |
 | `externs` | 上一份的 `link` 表 | seed → `flatten` / `check` |
 | `extern-units` | 上一份的 `unit` | seed → `load-units` |
-| `extern-structs` | 上一份的 struct 元数据 | seed → `load-units` / `expand-struct` |
-| `extern-struct-provides` | 上一份的 struct provide 表 | seed → `load-units` / `flatten` |
 | `extern-label-provides` | 上一份的 label provide 表 | seed → `load-units` / `flatten` |
+
+> 注意：默认流里 `expand-data` 会用 `rich-data` 的结果 **覆盖** `data-items`。
+> 如果你要直接给核心 `data-items`（例如带 `reserve` 的 hole 段），要么
+> 不给 `rich-data` 并跳过 `expand-data`，要么把两者写成同一个数据流，
+> 别指望 seed 里的 `data-items` 和 `rich-data` 合并。
 
 ### 3.2 四个入口
 
@@ -285,16 +282,21 @@ rich-data
 默认流：
 
 ```scheme
-'(load-units expand-struct expand-data flatten lower-code validate emit-unit
+'(load-units expand-data flatten lower-code validate emit-unit
   layout check bind-labels encode emit-program)
 ```
 
 层组：
 
 ```scheme
-'frontend = (load-units expand-struct expand-data flatten lower-code)
-'backend  = (validate emit-unit layout check bind-labels encode emit-program)
+'core     = (validate layout check bind-labels encode)
+'data     = (expand-data)
+'lower    = (lower-code)
+'module   = (flatten)
+'frontend = (load-units expand-data flatten lower-code)
+'backend  = core-flow
 'all      = default-flow
+'full     = default-flow
 ```
 
 `seeds-or-context` 既可以是 `((名字 . 值) …)`，也可以是上一次 `run-flow` 的
@@ -368,7 +370,7 @@ chain  := (name ...)        ; 非空
 form   := (head arg ...)    ; 真列表
 ```
 
-- label、模块、struct 的名字都用 **链**。
+- label、模块的名字都用 **链**。
 - `(label data table)` 表示链 `(data table)`，不是两个 label。
 - 规范写法一律写链；裸原子只在少数位置当单节链。
 - 入口接受 `(quote …)` / `(begin …)` 外壳，出口一律是 plain list。
@@ -685,375 +687,7 @@ utf-string utf-stringz
 
 ---
 
-## 7. struct：具名布局与静态数据
-
-`struct` 是 **前端布局描述**，不是后端 `layout` 阶段。它在 `layout` 之前展开成
-确定的 `value` / `align` / `pad` / native load/store。
-
-### 7.1 定义
-
-名字和 label 一样是链：
-
-```scheme
-(struct (point)
-  (x b32)
-  (y b32))
-
-(struct (rect)
-  (p point)
-  (w b16)
-  (h b16))
-```
-
-`point` 是 `(point)` 的单元素简写。
-
-Struct 内部可以写字段和布局指令：
-
-```scheme
-(struct (aligned)
-  (a b8)
-  (align 8)     ; 内部对齐
-  (b b32)
-  (pad 3)       ; 显式空洞
-  (c b16))
-```
-
-语法：
-
-```scheme
-(field-name type)
-(align n)       ; n 必须是 2 的正整数次幂
-(pad n)         ; n 是非负整数，插入 n 字节空洞
-```
-
-字段名必须是 symbol；同一 struct 内不能重名。
-`align` / `pad` 是保留字，不能当字段名。
-
-### 7.2 类型
-
-标量：
-
-```scheme
-b8 b16 b32 b64
-s8 s16 s32 s64
-ptr
-```
-
-| 类型 | 大小 | 对齐 | load | store |
-| --- | ---: | ---: | --- | --- |
-| `b8` | 1 | 1 | `lbu` | `sb` |
-| `s8` | 1 | 1 | `lb` | `sb` |
-| `b16` | 2 | 2 | `lhu` | `sh` |
-| `s16` | 2 | 2 | `lh` | `sh` |
-| `b32` | 4 | 4 | RV64 `lwu` / RV32 `lw` | `sw` |
-| `s32` | 4 | 4 | `lw` | `sw` |
-| `b64` / `s64` | 8 | 8 | `ld` | `sd` |
-| `ptr` | XLEN/8 | XLEN/8 | RV64 `ld` / RV32 `lw` | RV64 `sd` / RV32 `sw` |
-
-`b64` / `s64` 在 RV32 上可以参与布局和静态数据，但字段访问会报错。
-
-数组：
-
-```scheme
-(array n type)
-```
-
-- `n` 是非负整数。
-- 大小 = `n * sizeof(type)`。
-- 对齐 = `alignof(type)`。
-
-嵌套 struct：
-
-```scheme
-(struct rect
-  (p point)
-  (w b16)
-  (h b16))
-```
-
-### 7.3 布局规则
-
-v1 使用自然对齐：
-
-1. 字段按声明顺序排列。
-2. 每个字段向上对齐到自己的 align。
-3. `(align n)` 把当前 offset 向上对齐到 `n`；它同时提高 struct 的 align。
-4. `(pad n)` 插入 `n` 字节空洞，不改变 align。
-5. struct 的 size 向上对齐到最大 align。
-6. 空 struct：size = 0，align = 1。
-7. 不支持 packed、bitfield、union。
-
-例子：
-
-```scheme
-(struct point
-  (x b32)
-  (y b32))
-```
-
-```text
-size  = 8
-align = 4
-x: offset 0, size 4, align 4
-y: offset 4, size 4, align 4
-```
-
-```scheme
-(struct rect
-  (p point)
-  (w b16)
-  (h b16))
-```
-
-```text
-size  = 12
-align = 4
-p: offset 0,  size 8, align 4
-w: offset 8,  size 2, align 2
-h: offset 10, size 2, align 2
-```
-
-内部对齐 / 空洞：
-
-```scheme
-(struct (aligned)
-  (a b8)
-  (align 8)
-  (b b32)
-  (pad 3)
-  (c b16))
-```
-
-```text
-size  = 24
-align = 8
-a: offset 0,  size 1,  align 1
-b: offset 8,  size 4,  align 4
-c: offset 16, size 2,  align 2
-
-padding:
-  align 8 at offset 1,  size 7
-  pad 3   at offset 12, size 3
-```
-
-`c` 前面的 1 字节是字段自然对齐产生的；`padding` 只记录显式的 `align` / `pad`。
-
-### 7.4 静态数据 `struct-data`
-
-```scheme
-(label d p)
-(struct-data point
-  (x 1)
-  (y 2))
-```
-
-展开成：
-
-```scheme
-(label d p)
-(align 4)
-(value 4 1)
-(value 4 2)
-```
-
-字段值可以是整数或地址表达式：
-
-```scheme
-(struct-data point
-  (x 1)
-  (y (+ (d base) 8)))
-```
-
-缺省字段补 0：
-
-```scheme
-(struct-data rect
-  (w 3))
-```
-
-等价于：
-
-```scheme
-(struct-data rect
-  (p (x 0) (y 0))
-  (w 3)
-  (h 0))
-```
-
-嵌套 struct 初始化写成字段对：
-
-```scheme
-(struct-data rect
-  (p (x 1) (y 2))
-  (w 3)
-  (h 4))
-```
-
-数组字段初始化可以写成：
-
-```scheme
-(a (array 1 2 3))
-```
-
-也可以直接写值：
-
-```scheme
-(a 1 2 3)
-```
-
-数组元素少于 `n` 时，尾部补 0。
-
-数组元素是 struct 时：
-
-```scheme
-(struct arr
-  (a (array 2 point)))
-
-(struct-data arr
-  (a (array ((x 1) (y 2))
-            ((x 3) (y 4)))))
-```
-
-显式 `(pad n)` 和内部 `(align n)` 产生的空洞，在 data 段里都写 0。
-
-### 7.5 `sizeof` / `offsetof`
-
-两者都是编译期整数，会直接替换成数字：
-
-```scheme
-(sizeof point)        ; 8
-(offsetof point y)    ; 4
-(sizeof rect)         ; 12
-(offsetof rect w)     ; 8
-```
-
-可以放在普通操作数位置：
-
-```scheme
-(li t0 (sizeof rect))
-(la-pcrel t1 (+ (d r) (offsetof rect w)))
-```
-
-`offsetof` v1 只支持直接字段，不支持 `(offsetof rect p x)` 这种路径。
-
-### 7.6 动态访问
-
-短形式：
-
-```scheme
-(struct-load rd base point y)        ; (lwu rd base 4)
-(struct-store base point y rs)       ; (sw 4 base rs)
-(struct-address dst base rect w)     ; (addi dst base 8)
-```
-
-短形式要求字段偏移在：
-
-```text
-[-2048, 2047]
-```
-
-超出范围会报错，要求使用 far 形式。
-
-far 形式：
-
-```scheme
-(struct-load-far rd base rect w tmp)
-(struct-store-far base rect w rs tmp)
-(struct-address-far dst base rect w tmp)
-```
-
-约束：
-
-- `tmp` 不能是 `x0`；
-- `struct-load-far` 的 `tmp` 不能等于 `base`；
-- `struct-store-far` 的 `tmp` 不能等于 `base` 或 `rs`；
-- `struct-address-far` 的 `tmp` 不能等于 `base`。
-
-`struct-load` / `struct-store` 只接受标量字段。数组或嵌套 struct 字段用
-`struct-address` 先算地址，再自己决定加载什么。
-
-### 7.7 模块作用域与跨编译单元
-
-Struct 名字按模块解析：
-
-```scheme
-(module m
-  (struct point (x b32) (y b32))
-  (label main)
-  (struct-load t0 t1 point x))
-```
-
-最终元数据里的名字是完整链 `(m point)`。
-
-跨模块：
-
-```scheme
-(module a
-  (provide point)
-  (struct point (x b32) (y b32)))
-
-(module b
-  (require a)
-  (struct rect (p point) (w b32)))
-```
-
-跨编译单元时，把上一份 build 的 `structs` 和 `struct-provides` 分别作为
-`extern-structs` / `extern-struct-provides` 输入：
-
-```scheme
-(extern-structs (structs
-  (struct-def (name (a point)) (size 8) (align 4) ...)))
-
-(extern-struct-provides
-  (struct-provides
-    (module (a) (provide (point) (a point)))))
-```
-
-`extern-structs` 接受：
-
-- 上一份 `(build …)`；
-- `(structs (struct-def …) …)`；
-- `(struct-def …)` 列表。
-
-外部定义直接作为已算好的布局使用，不再重算 offset/size/align；相同重复定义会
-合并，同一个名字的两份不同定义或本单元与外部同名会报错。
-
-### 7.8 最终导出
-
-`build` 里会多一个 `structs` 字段：
-
-```scheme
-(structs
-  (struct-def
-    (name (point))
-    (size 8)
-    (align 4)
-    (fields
-      (field (name x) (type b32) (offset 0) (size 4) (align 4))
-      (field (name y) (type b32) (offset 4) (size 4) (align 4)))
-    (padding))
-  ...)
-```
-
-有内部对齐 / 空洞时，`padding` 会记录：
-
-```scheme
-(padding
-  (align (n 8) (offset 1) (size 7))
-  (pad   (n 3) (offset 12) (size 3)))
-```
-
-字段类型保留：
-
-- 标量：`b32` / `s16` / `ptr` …
-- 数组：`(array 4 b32)`
-- 嵌套 struct：`(struct-ref (m point))`
-
-`structs` 按完整名字排序，保证产物稳定。
-
----
-
-## 8. 段与 layout-spec
+## 7. 段与 layout-spec
 
 代码里没有 `.text` / `.data` / `.section`。段归属单独写在 `layout-spec`：
 
@@ -1068,7 +702,7 @@ Struct 名字按模块解析：
   (place b (bss) (buf)))
 ```
 
-### 8.1 `origin`
+### 7.1 `origin`
 
 ```scheme
 (origin #x100000)
@@ -1078,7 +712,7 @@ Struct 名字按模块解析：
 - 缺省为 0；
 - 当段缺 `start` 时，`layout` 从这里按 `align` 递增求解。
 
-### 8.2 `segment`
+### 7.2 `segment`
 
 ```scheme
 (segment (name s)
@@ -1094,7 +728,7 @@ Struct 名字按模块解析：
 - `start`：可省略；省略时由 layout 求解；
 - `end` / `size`：至少给一个，表示容量约束。
 
-### 8.3 三种段 kind
+### 7.3 三种段 kind
 
 | kind | 收的 item | `(align n)` 的产物 | 文件字节 |
 | --- | --- | --- | --- |
@@ -1105,7 +739,7 @@ Struct 名字按模块解析：
 `hole` 段只回答“这些地址存在”；内容由加载器 / 程序 / 硬件决定。
 `build` 里它的 `bytes` 是 `#""`，`size` 照旧。
 
-### 8.4 `place`
+### 7.4 `place`
 
 ```scheme
 (place c (main) (hot) (end))
@@ -1121,9 +755,9 @@ Struct 名字按模块解析：
 
 ---
 
-## 9. 名字、模块、外部符号
+## 8. 名字、模块、外部符号
 
-### 9.1 `module` / `provide` / `require`
+### 8.1 `module` / `provide` / `require`
 
 ```scheme
 (module m
@@ -1155,13 +789,12 @@ Struct 名字按模块解析：
 - 同名冲突报错；
 - `provide` 可以 re-export 通过 `require` 进来的名字；
 - flatten 之后所有 label 和引用都是完整链，后续层看不到模块；
-- struct 和 label 共用模块子句，但属于独立名字空间；
-- `provide *` 同时导出本模块直接声明的 label 和 struct。
+- `provide *` 导出本模块直接声明的 label。
 
 > **不要**把同一个 `module` 同时放进 `program-items` 和 `rich-data`。
 > 模块声明只应有一处；数据和代码需要分开时，用两个模块加 `require`。
 
-### 9.2 外部符号 `externs`
+### 8.2 外部符号 `externs`
 
 ```scheme
 (link (base B)
@@ -1183,7 +816,7 @@ Struct 名字按模块解析：
         (symbol (lib g) #f)))
 ```
 
-### 9.3 link 文件
+### 8.3 link 文件
 
 ```racket
 (require "riscv/riscv-compiler/link-file.rkt")
@@ -1211,9 +844,9 @@ Struct 名字按模块解析：
 
 ---
 
-## 10. 产物读取
+## 9. 产物读取
 
-### 10.1 measured-layout
+### 9.1 measured-layout
 
 ```scheme
 ((phase measured)
@@ -1230,7 +863,7 @@ Struct 名字按模块解析：
 
 只有位置，没有绝对地址。
 
-### 10.2 bound-layout
+### 9.2 bound-layout
 
 ```scheme
 ((phase bound)
@@ -1245,22 +878,21 @@ Struct 名字按模块解析：
 
 绝对地址 = 段 `start` + 段内偏移。
 
-### 10.3 build
+### 9.3 build
 
 ```scheme
 (build
   (link (base B) (symbol 链 地址) ...)
   (provides 链 ...)
-  (structs (struct-def ...) ...)
-  (label-provides ...)
-  (struct-provides ...)
-  (unit ...)
+  [(label-provides ...)]                  ; 可选
+  [(unit ...)]                            ; 可选
   (segment (name ...) (kind ...) (start ...) (size ...) (bytes #vu8...))
   ...)
 ```
 
 - `link` / `provides` / `segment` 是最终镜像；
-- `label-provides` / `struct-provides` / `structs` / `unit` 是接口元数据；
+- `label-provides` / `unit` 是可选接口元数据，
+  没跑对应层时整行不出现；
 - `hole` 段 `bytes` 为空。
 
 取段字节：
@@ -1276,7 +908,7 @@ Struct 名字按模块解析：
 (define bytes (cadr (assoc 'bytes (cdr seg))))
 ```
 
-### 10.4 program
+### 9.4 program
 
 ```scheme
 (program
@@ -1296,7 +928,7 @@ Struct 名字按模块解析：
 
 ---
 
-## 11. 错误与 problems
+## 10. 错误与 problems
 
 `layout` / `check` / `bind-labels` 只把失败写进 `problems`，不抛异常；
 `encode` 遇到非空 `problems` 会拒绝出产物。
@@ -1354,9 +986,9 @@ zero-scratch
 
 ---
 
-## 12. 尺寸、值域、对齐速查
+## 11. 尺寸、值域、对齐速查
 
-### 12.1 数据 item 尺寸
+### 11.1 数据 item 尺寸
 
 | form | 尺寸 |
 | --- | ---: |
@@ -1368,7 +1000,7 @@ zero-scratch
 | `(value w v)` | `w`（1/2/4/8） |
 | `(reserve n)` | `n`（只占位置，hole） |
 
-### 12.2 `bN` 值域
+### 11.2 `bN` 值域
 
 | 形式 | 宽度 | 合法值 |
 | --- | ---: | --- |
@@ -1377,26 +1009,7 @@ zero-scratch
 | `b32` | 4 | `[-2^31, 2^32-1]` |
 | `b64` | 8 | `[-2^63, 2^64-1]` |
 
-### 12.3 struct 标量
-
-| 类型 | 大小 | 对齐 |
-| --- | ---: | ---: |
-| `b8` / `s8` | 1 | 1 |
-| `b16` / `s16` | 2 | 2 |
-| `b32` / `s32` | 4 | 4 |
-| `b64` / `s64` | 8 | 8 |
-| `ptr` | XLEN/8 | XLEN/8 |
-
-### 12.4 struct 访问范围
-
-| 形式 | 范围 |
-| --- | --- |
-| `struct-load` / `struct-store` / `struct-address` | `[-2048, 2047]` |
-| `*-far` | 由 `li` + `add` 决定，无 12 位偏移限制 |
-
----
-
-## 13. 限制与不支持项
+## 12. 限制与不支持项
 
 不支持：
 
@@ -1409,8 +1022,6 @@ zero-scratch
 - FPR / 向量寄存器 / 舍入模式表面语法；
 - bitfield / union / packed / 显式字段偏移；
 - 动态数组下标；
-- 多层 `offsetof` 路径；
-- 自动把超范围 struct 访问变成 far 形式；
 - 自动给裸 `b64` / `b32` 数据加自然对齐。
 
 设计原则：
@@ -1420,9 +1031,9 @@ zero-scratch
 
 ---
 
-## 14. 完整示例
+## 13. 完整示例
 
-### 14.1 代码 + struct + 字符串
+### 13.1 代码 + 数据 + 字符串
 
 ```racket
 #lang racket
@@ -1440,11 +1051,9 @@ zero-scratch
     (jalr x0 ra 0)))
 
 (define rich-data
-  '((struct (point)
-      (x b32)
-      (y b32))
-    (label table)
-    (struct-data point (x 1) (y 2))
+  '((label table)
+    (b32 1)
+    (b32 2)
     (utf-stringz "ok")))
 
 (define layout-spec
@@ -1480,10 +1089,10 @@ zero-scratch
          (bytes #"\1\0\0\0\2\0\0\0ok\0"))
 ```
 
-### 14.2 核心数据 + hole 段（含 `reserve`）
+### 13.2 核心数据 + hole 段（含 `reserve`）
 
 `reserve` 不是 rich 形式，所以这个例子直接给 `data-items`，并跳过
-`expand-struct` / `expand-data` 两层：
+`expand-data`：
 
 ```racket
 #lang racket
@@ -1507,7 +1116,7 @@ zero-scratch
     (place d (d table))
     (place b (b bss))))
 
-;; 跳过 expand-struct / expand-data：reserve 只接受核心 data item
+;; 跳过 expand-data：reserve 只接受核心 data item
 (define sel
   '(flatten lower-code validate emit-unit layout check bind-labels encode emit-program))
 
@@ -1531,20 +1140,18 @@ zero-scratch
 注意：
 
 - `reserve` 只能放在 `hole` 段；
-- 纯 `data-items` 输入要跳过 `expand-struct` / `expand-data`，否则默认流会因为
-  缺 `rich-data` 而报错；
+- 纯 `data-items` 输入要跳过 `expand-data`，否则默认流会因为缺 `rich-data` 而报错；
 - `hole` 段的 `bytes` 是空字节串，`size` 保留；
 - 如果数据放在 `module` 里，`place` 要写完整链，例如 `(place d (data table))`。
 
 ---
 
-## 15. 文件索引
+## 14. 文件索引
 
 | 文件 | 内容 |
 | --- | --- |
-| `riscv/riscv-compiler/USAGE.md` | 总使用手册：API、流水线、代码/数据/struct、产物、problems |
+| `riscv/riscv-compiler/USAGE.md` | 总使用手册：API、流水线、代码/数据、产物、problems |
 | `riscv/riscv-compiler/RICH-DATA.md` | rich-data 完整语法与展开规则 |
-| `riscv/riscv-compiler/STRUCT.md` | struct 布局、静态数据、字段访问、跨单元 |
 | `riscv/riscv-compiler/DATA.md` | 每层数据形状、解析入口、重复逻辑清单 |
 | `riscv/riscv-compiler/SYNTAX.md` | 总表面语法（代码 + 数据摘要） |
 | `riscv/riscv-compiler/IR.md` | 层间 IR 类型速查 |
@@ -1552,7 +1159,6 @@ zero-scratch
 | `riscv/riscv-compiler/flow/DESIGN.md` | stage 表、硬边界、problems |
 | `riscv/riscv-compiler/layout/DESIGN.md` | 段、place、对齐、anchor |
 | `riscv/riscv-compiler/expand-data/DESIGN.md` | rich 数据展开细节 |
-| `riscv/riscv-compiler/struct/DESIGN.md` | struct 展开细节 |
 | `riscv/riscv-compiler/link-file.rkt` | link 文件写出 |
 | `riscv/riscv-compiler/externs.rkt` | 外部 link 表解析 |
 
@@ -1560,7 +1166,6 @@ zero-scratch
 
 ```text
 riscv/riscv-compiler-test/expand-data-test.rkt
-riscv/riscv-compiler-test/struct-test.rkt
 riscv/riscv-compiler-test/layout-test.rkt
 riscv/riscv-compiler-test/integration-test.rkt
 riscv/riscv-compiler-test/link-file-test.rkt
@@ -1569,7 +1174,7 @@ riscv/riscv-compiler-test/flow-test.rkt
 
 维护规则：
 
-1. 新增数据形式，先改 `expand-data/expand.rkt` 或 `struct/struct.rkt`；
-2. 同步改本文与 `RICH-DATA.md` / `STRUCT.md`；
+1. 新增数据形式，先改 `expand-data/expand.rkt`；
+2. 同步改本文与 `RICH-DATA.md`；
 3. 补 `riscv-compiler-test/` 里的测试；
 4. 如果新增的是核心 item，还要确认 `layout` / `encode` 的尺寸契约与产物形状。

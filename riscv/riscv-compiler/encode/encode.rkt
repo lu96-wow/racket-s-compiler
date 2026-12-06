@@ -257,9 +257,6 @@
 ;; ---------------------------------------------------------------------------
 
 (define (encode-layout target layout
-                       #:structs [structs '()]
-                       #:label-provides [label-provides '()]
-                       #:struct-provides [struct-provides '()]
                        #:unit [unit '()])
   (unless (eq? (layout-phase layout) 'bound)
     (error 'encode
@@ -280,12 +277,11 @@
     (error 'encode "bound-layout 里没有 link 表: ~e" (map car layout)))
   (unless provides
     (error 'encode "bound-layout 里没有 provides: ~e" (map car layout)))
-  (list* 'build
+  ;; 核心产物只有 link + provides + segment；unit 是可选接口。
+  (append
+   (list 'build
          (cons 'link link)
-         (cons 'provides provides)
-         (cons 'structs structs)
-         (cons 'label-provides label-provides)
-         (cons 'struct-provides struct-provides)
-         (if (null? unit) '(unit) (cons 'unit (cdr unit)))
-         (for/list ([seg (in-list (layout-segments layout))])
-           (encode-segment target seg symbols))))
+         (cons 'provides provides))
+   (if (null? unit) '() (list (cons 'unit (cdr unit))))
+   (for/list ([seg (in-list (layout-segments layout))])
+     (encode-segment target seg symbols))))

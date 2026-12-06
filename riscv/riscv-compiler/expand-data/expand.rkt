@@ -52,11 +52,6 @@
 ;; **只在 ../sexp.rkt 定义一次**：expand-data 生产、layout 消费，两边共用同一个边界。
 ;; 本层不再抄第二份。
 ;;
-;; (module 名 item...) 是**结构壳**: 名字前缀/可见性是 flatten 的事, 本层不解释它,
-;; 只是递归进去把数据展开, 壳原样留着。它的子句 (provide …) / (require …) 同理。
-(define (module-form? x) (and (form? x) (eq? (car x) 'module)))
-(define (module-clause? x) (and (form? x) (memq (car x) '(provide require))))
-
 ;; ---------------------------------------------------------------------------
 ;; 宽度表
 ;; ---------------------------------------------------------------------------
@@ -175,14 +170,7 @@
 
 (define (expand-item it)
   (cond
-    [(module-form? it)
-     (unless (and (>= (length it) 2) (name? (cadr it)))
-       (error 'expand-data "module needs a name: ~e" it))
-     (list (cons 'module
-                 (cons (cadr it)
-                       (append* (for/list ([sub (in-list (cddr it))])
-                                  (expand-item sub))))))]
-    [(or (module-clause? it) (label-form? it)) (list it)]
+    [(label-form? it) (list it)]
     [(bytes-form? it) (list it)]
     [(fill-form? it) (list it)]
     [(pad-form? it) (list it)]

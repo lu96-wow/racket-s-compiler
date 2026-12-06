@@ -3,7 +3,7 @@
 ;;;
 ;;; 锁住：
 ;;;   - 形状和产物里的 (link …) 一样，可以直接拿上一份编译的结果喂进来
-;;;   - 外部名字在 flatten 放行；没有 externs 时仍然报 undefined label
+;;;   - 外部名字由 layout/check 解析；没有 externs 时报 undefined-target
 ;;;   - 地址参与距离判断 -> check 报 out-of-range / la-too-far；形式由前端显式选择
 ;;;   - 地址未知 -> unlinked-external（没有 reloc 层，不产出镜像）
 ;;;   - 和本地 label 撞名 -> external-conflict；奇数地址 -> misaligned-external
@@ -78,15 +78,14 @@
 (check-error "行形状" (lambda () (extern-rows '((link (label (a f) 4096))))))
 
 ;; ---------------------------------------------------------------------------
-;; flatten: 外部名字放行, 笔误仍然报错
+;; 外部名字: 有 externs 就解析; 没有或写错就是 undefined-target
 ;; ---------------------------------------------------------------------------
 
 (check-true (list? (measured (uses-la) '((link (symbol (lib f) #x1800))))))
-(check-exn exn:fail?
-           (lambda () (measured (uses-la) '())))
-(check-exn exn:fail?                      ; 名字写错, 外部表里没有
-           (lambda () (measured '((label main) (la-pcrel x10 (lib nope)) (jalr x0 ra 0))
-                                '((link (symbol (lib f) #x1800))))))
+(check-equal? (problem-kinds (uses-la) '()) '(undefined-target))
+(check-equal? (problem-kinds '((label main) (la-pcrel x10 (lib nope)) (jalr x0 ra 0))
+                             '((link (symbol (lib f) #x1800))))
+              '(undefined-target))
 
 ;; ---------------------------------------------------------------------------
 ;; 地址参与距离判断

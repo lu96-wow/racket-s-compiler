@@ -83,7 +83,7 @@
 (check-error "0 大小不能有初值" (lambda () (ex '((b8-array 0 1)))))
 
 ;; ---------------------------------------------------------------------------
-;; 透传: 核心形式幂等; module 壳保留并递归
+;; 透传: 核心形式幂等; module 已删除
 ;; ---------------------------------------------------------------------------
 
 (check-equal? (ex '((label d t))) '((label d t)))
@@ -94,22 +94,13 @@
 (check-equal? (ex '((value 4 7))) '((value 4 7)))
 (check-equal? (ex '((value 8 (d t)))) '((value 8 (d t))))
 
-(check-equal? (ex '((module m
-                     (provide t)
-                     (require d)
-                     (label d t)
-                     (b16 258))))
-              '((module m
-                 (provide t)
-                 (require d)
-                 (label d t)
-                 (value 2 258))))
+(check-error "module 已删除"
+             (lambda () (ex '((module m (label d t) (b16 258))))))
 
 ;; 再跑一次不变
 (define once
   (ex '((label d t) (b8 1) (b16 258) (utf-stringz "hi")
-        (b32-array 3 1 2) (pad 4) (align 8)
-        (module m (label x) (b8 9)))))
+        (b32-array 3 1 2) (pad 4) (align 8))))
 (check-equal? (ex once) once)
 
 ;; 入口接受旧壳, 出口是 plain list
@@ -126,9 +117,8 @@
 
 (check-equal? (outer-heads
                (ex '((label d t) (bytes 1) (fill 2 0) (pad 3) (align 4)
-                     (b8 1) (utf-string "x") (b8-array 2 0)
-                     (module m (label x) (b8 2)))))
-              '(label bytes fill pad align value bytes fill module))
+                     (b8 1) (utf-string "x") (b8-array 2 0))))
+              '(label bytes fill pad align value bytes fill))
 (check-false (memq 'b16 (outer-heads (ex '((b16 1))))))
 (check-false (memq 'utf-string (outer-heads (ex '((utf-string "x"))))))
 

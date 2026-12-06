@@ -6,23 +6,37 @@
 
 ## 流水线
 
-```
-rich-data + program-items
-  -> expand-struct
-  -> expand-data
-  -> flatten
-  -> lower-code
+```text
+[可选] rich-data + program-items
+  -> [可选] expand-data
+  -> [可选] flatten
+  -> [可选] lower-code
   -> validate
-  -> emit-unit
+  -> [可选] emit-unit
   -> layout
   -> check
   -> bind-labels
   -> encode
-  -> emit-program
+  -> [可选] emit-program
 ```
 
+**核心后端**只有 `validate -> layout -> check -> bind-labels -> encode`
+（`flow.rkt` 的 `core-flow`），输入是 `code` + `data-items` + `layout-spec`，输出
+`build`（`link` + `provides` + `segment`）。它不认识 module、unit、program。
+
+上面标 `[可选]` 的层是功能扩展，按需加进 flow：
+
+| 可选功能 | 层 | 产物 |
+| --- | --- | --- |
+| rich 数据 | `expand-data` | `data-items` |
+| 扁平 code | `lower-code` | `code` |
+| module / provide / require | `flatten` | 完整链 / `exports` / `label-provides` |
+| 跨单元接口 | `load-units` / `emit-unit` | `unit` |
+| 最终 program 壳 | `emit-program` | `program` |
+
+不跑某个可选层，就不需要它的输入，产物里也不会出现它的空壳字段。
+
 - 输入是 canonical native；没有可选别名层。
-- `expand-struct` 是前端布局展开层：struct 定义、静态数据、字段访问。
 - `lower-code` 是前端结构层：扁平 item -> `code`（blocks + falls），不建 CFG、不做 DCE。
 - code 段可以包含受控的 `inline-data`（静态数据/地址），它是 block terminator，
   不是 label，也不引入任何 ABI 语义。
@@ -43,16 +57,16 @@ rich-data + program-items
 
 | stage | 文件 | 作用 |
 | --- | --- | --- |
-| `expand-struct` | `struct/struct.rkt` | struct 布局 + 静态数据 + 字段访问展开 |
-| `expand-data` | `expand-data/expand.rkt` | rich 数据 → 核心数据 item |
-| `flatten` | `flatten/flatten.rkt` | label 名字空间的 module / provide / require 解析 |
-| `lower-code` | `frontend/blockify.rkt` | 前端结构：扁平 item -> `code`（blocks + falls） |
+| `expand-data` | `expand-data/expand.rkt` | [可选] rich 数据 → 核心数据 item |
+| `flatten` | `flatten/flatten.rkt` | [可选] label 名字空间的 module / provide / require 解析 |
+| `lower-code` | `frontend/blockify.rkt` | [可选] 扁平 item -> `code`（blocks + falls） |
 | `validate` | `code/validate.rkt` | 显式形式 arity/形状检查；不改代码 |
-| `emit-unit` | `unit.rkt` | 布局前接口：模块可见性 + label kind + struct 声明 |
+| `emit-unit` | `unit.rkt` | [可选] 布局前接口：模块可见性 + label kind |
 | `layout` | `layout/layout.rkt` | 放置 + 尺寸 + anchors/problems；不选形式 |
 | `check` | `check/check.rkt` | 检查显式控制转移/地址形式；只报 problems |
 | `bind-labels` | `bind-labels/bind.rkt` | anchors → symbols，最终宽度/容量检查 |
 | `encode` | `encode/encode.rkt` | bound-layout → 每段字节 |
+| `emit-program` | `program.rkt` | [可选] 组装 `(program (internal …) (external …))` |
 | `flow` | `flow/flow.rkt` | 用 stage 表 + 选择器串流程 |
 
 使用手册：
@@ -62,8 +76,6 @@ rich-data + program-items
 每层细节：
 
 - [`SYNTAX.md`](SYNTAX.md)
-- [`STRUCT.md`](STRUCT.md)
-- [`struct/DESIGN.md`](struct/DESIGN.md)
 - [`expand-data/DESIGN.md`](expand-data/DESIGN.md)
 - [`flatten/DESIGN.md`](flatten/DESIGN.md)
 - [`layout/DESIGN.md`](layout/DESIGN.md)
@@ -82,10 +94,9 @@ rich-data + program-items
 | `code.rkt` | backend 代码契约：`code` / `blocks` / `falls`；不含 CFG |
 | `code/insn.rkt` | 指令分类、目标位置、显式形式 arity |
 | `frontend/blockify.rkt` | 前端参考结构：扁平 item -> `code` |
-| `modules.rkt` | 共享模块树 + provide/require/prefix/rename/re-export 不动点；label 和 struct 各自提供声明表 |
+| `modules.rkt` | 共享模块树 + provide/require/prefix/rename/re-export 不动点；label 提供声明表 |
 | `meta.rkt` | 带标签元数据的公共读取器：`tagged-form?` / `tag-ref` / `tag-ref*` |
-| `struct-meta.rkt` | struct 元数据 `struct-def` ↔ `sdef`，以及 `sdef` → 布局无关声明 |
-| `unit.rkt` | 布局前接口：模块可见性 + label kind + struct 声明 |
+| `unit.rkt` | 布局前接口：模块可见性 + label kind |
 | `target.rkt` | `(struct target (xlen extensions))`；端序固定 little；`integer->bytes` / `padding-bytes` |
 
 ## 外部包

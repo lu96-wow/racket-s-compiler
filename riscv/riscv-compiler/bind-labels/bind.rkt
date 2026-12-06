@@ -82,7 +82,7 @@
 ;; 行只来自 anchors, 所以**输出里不会出现未解析的行**; 输出可以直接当
 ;; 另一个镜像的输入用(缺口不随表传播)。
 ;;
-;; 行只来自 anchors 加 provide 引入的别名, 所以**输出里不会出现未解析的行**;
+;; 行只来自 anchors, 所以**输出里不会出现未解析的行**;
 ;; 输出可以直接当另一个镜像的输入用(缺口不随表传播)。
 ;;
 ;; 两份输出必须可逐字节比较: 按地址升序, 同址按链的写法排序。
@@ -95,17 +95,10 @@
   (and hit (cdr hit)))
 
 ;; ---------------------------------------------------------------------------
-;; provides: 对外承诺哪些名字
+;; provides: 本镜像里的 label 链
 ;;
 ;; `(provides 链 …)` —— 只有链，地址在 link 表里(同一张表, 别存两份)。
-;; 顺序跟 link 表一致(按地址升序), 所以“按 provides 过滤 link”就是取子序列。
-;;
-;; exports 有两种取值(flatten 给的):
-;;   'all     全单元没有 (provide …) 子句 -> 平铺镜像语义, 一切都导出
-;;   (链 …)   各模块 provide 的并集(绝对链)
-;;
-;; 只认 link 表里真有的名字: flatten 已保证 provide 可解, 走到这里还缺说明
-;; 输入不是 flatten 给的(或指到了别的镜像) —— 报 problem, 不抛异常。
+;; 顺序跟 link 表一致(按地址升序)。没有 module / provide 子句：全部 label 都导出。
 ;; ---------------------------------------------------------------------------
 
 (define (chain-string chain) (format "~a" chain))
@@ -124,21 +117,6 @@
           (list 'symbol (cadr row) (last row)))
         link-row<?))
 
-;; 返回 (values link 行 provides 链列表)
-(define (exported rows exports problem!)
-  (cond
-    [(eq? exports 'all)
-     (values rows (map cadr rows))]
-    [else
-     (define wanted (make-hash))
-     (for ([c (in-list exports)]) (hash-set! wanted c #t))
-     (for ([c (in-list exports)]
-           #:unless (findf (lambda (r) (equal? (cadr r) c)) rows))
-       (problem! `(provide-unknown ,c)))
-     (values rows
-             (for/list ([r (in-list rows)]
-                        #:when (hash-ref wanted (cadr r) #f))
-               (cadr r)))]))
 
 (define (layout-provides layout)
   (define hit (assoc 'provides layout))
@@ -216,7 +194,7 @@
 (define (bound-layout? layout)
   (eq? (layout-phase layout) 'bound))
 
-(define (bind-labels measured [exports 'all])
+(define (bind-labels measured)
   (case (layout-phase measured)
     [(bound) measured]
     [(measured)
@@ -234,8 +212,9 @@
      (check-value-widths segments symbols problem!)
      (check-segment-overflow segments problem!)
 
-     ;; link 表 = symbols 的两列投影 + provide 引入的别名(rename-out)
-     (define-values (rows provided) (exported (link-rows local-symbols) exports problem!))
+     ;; link 表 = symbols 的两列投影；全部 label 都进 provides
+     (define rows (link-rows local-symbols))
+     (define provided (map cadr rows))
      (define link (make-link origin rows))
 
      (list (list 'phase 'bound)

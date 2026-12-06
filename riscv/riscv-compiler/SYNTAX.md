@@ -354,43 +354,6 @@ label head，且前一个 block 必须以 `ends-block?` 的 item（`jal` / `j` /
 尺寸 = 内部所有 item 的字节数之和；`value` 的地址表达式和普通数据 item 一样，
 在 `check` / `bind-labels` / `encode` 中走同一条链检查和 little-endian 编码路径。
 
-### 5.4 struct
-
-`struct` 的名字和 label 一样是链，例如 `(point)` / `(m point)`；单元素链可简写成 symbol。
-`struct` 是前端布局描述，展开成 `align` / `pad` / `value` 和 native 访问指令。
-跨模块时和 label 一样用 `provide` / `require`（支持 `prefix-in` / `rename-in`）；
-struct 和 label 是独立名字空间。
-完整说明见 [`STRUCT.md`](STRUCT.md)。
-
-```scheme
-(struct (point)
-  (x b32)
-  (y b32))
-
-(label d p)
-(struct-data (point)
-  (x 1)
-  (y 2))
-
-(sizeof point)
-(offsetof point y)
-
-(struct-load t0 t1 point y)
-(struct-store t1 point y t0)
-```
-
-最终 `build` 里会带：
-
-```scheme
-(structs
-  (struct-def
-    (name (point))
-    (size 8)
-    (align 4)
-    (fields
-      (field (name x) (type b32) (offset 0) (size 4) (align 4))
-      (field (name y) (type b32) (offset 4) (size 4) (align 4)))))
-```
 
 ---
 

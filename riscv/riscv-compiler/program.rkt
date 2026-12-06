@@ -6,20 +6,17 @@
 ;;;
 ;;;   (program
 ;;;     (internal
-;;;       (modules
-;;;         (module main (base B) ...))
+;;;       [(declarations (label 链 kind) ...)]
 ;;;       (rich-data ...)
 ;;;       (functions ...)
-;;;       (offsets (offset (main f) offset) ...))
+;;;       (offsets (offset 链 offset) ...))
 ;;;     (external
-;;;       (modules
-;;;         (module lib (base B) ...))
 ;;;       (rich-data ...)
 ;;;       (functions ...)
-;;;       (offsets (offset (lib g) offset) ...)))
+;;;       (offsets (offset 链 offset) ...)))
 ;;;
-;;; base 属于项目根 module；offsets 存相对 base 的偏移。
 ;;; internal 是本程序定义的；external 是本程序引用但不在本程序里的。
+;;; 名字就是 label 链，没有 module 壳。
 
 (require racket/list
          "sexp.rkt"
@@ -46,11 +43,6 @@
 (define (link-base build)
   (define row (link-row build))
   (if row (cadr row) '(base 0)))
-
-(define (root-with-base root base)
-  (cons 'module
-        (cons (cadr root)
-              (cons base (cddr root)))))
 
 ;; 连续 label + items 组成一个 data 块。
 (define (split-data-runs items)
@@ -88,7 +80,6 @@
 (define (external-units-decls extern-units)
   (define units (parse-units extern-units))
   (define label-decls (unit->label-decls units))
-  (define struct-decls (unit->struct-decls units))
   (define data-decls
     (for/list ([d (in-list label-decls)]
                #:when (eq? (caddr d) 'data))
@@ -97,7 +88,7 @@
     (for/list ([d (in-list label-decls)]
                #:when (eq? (caddr d) 'function))
       (list 'function (cadr d))))
-  (values function-decls data-decls struct-decls))
+  (values function-decls data-decls))
 
 (define (external-offsets tables names)
   (define allowed (make-hash))
@@ -116,56 +107,30 @@
 ;; ---------------------------------------------------------------------------
 
 (define (internal-unit unit code data-items build)
-  (define decls-row (and (pair? unit) (assq 'declarations (cdr unit))))
-  (define decls (if decls-row (cdr decls-row) '()))
   (define base (link-base build))
   (define base-value (cadr base))
-  (list 'internal
-        (cons 'modules
-              (list (root-with-base
-                     (if (pair? unit)
-                         (unit->root-module unit)
-                         '(module ()))
-                     base)))
-        (cons 'rich-data
-              (append (for/list ([d (in-list decls)]
-                                 #:when (eq? (car d) 'struct))
-                        d)
-                      (data-runs->sexp data-items)))
-        (cons 'functions (code-blocks->functions code))
-        (cons 'offsets
-              (for/list ([row (in-list (link-rows build))])
-                (list 'offset (cadr row)
-                      (- (caddr row) base-value))))))
+  ;; unit 是可选接口：没跑 emit-unit 时不输出 declarations。
+  (append
+   (list 'internal)
+   (if (pair? unit)
+       (list (cons 'declarations (unit->label-decls (list unit))))
+       '())
+   (list
+    (cons 'rich-data (data-runs->sexp data-items))
+    (cons 'functions (code-blocks->functions code))
+    (cons 'offsets
+          (for/list ([row (in-list (link-rows build))])
+            (list 'offset (cadr row)
+                  (- (caddr row) base-value)))))))
 
 (define (external-section extern-units externs)
-  (define units (parse-units extern-units))
   (define tables (extern-link-tables externs))
-  (define roots0 (map unit->root-module units))
-  (define root-names (map cadr roots0))
-  (unless (= (length root-names) (length (remove-duplicates root-names)))
-    (error 'program "external 项目根 module 重名: ~a" root-names))
-  (define roots
-    (for/list ([unit (in-list units)] [root (in-list roots0)])
-      (define names
-        (map cadr (unit->label-decls (list unit))))
-      (define bases
-        (for/list ([t (in-list tables)]
-                   #:when (for/or ([row (in-list (cdr t))])
-                            (member (cadr row) names)))
-          (car t)))
-      (define base
-        (cond
-          [(null? bases) 0]
-          [else (car bases)]))
-      (root-with-base root (list 'base base))))
-  (define-values (functions data structs)
+  (define-values (functions data)
     (external-units-decls extern-units))
   (define names
     (append (map cadr functions) (map cadr data)))
   (list 'external
-        (cons 'modules roots)
-        (cons 'rich-data (append structs data))
+        (cons 'rich-data data)
         (cons 'functions functions)
         (cons 'offsets (external-offsets tables names))))
 

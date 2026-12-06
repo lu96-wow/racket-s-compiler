@@ -26,18 +26,20 @@
 
 | 层 | 输入 | 输出 |
 | --- | --- | --- |
-| `load-units` | 可选 `extern-units`（+ 旧的外部元数据） | `extern-structs` + `extern-struct-provides` + `extern-label-provides` |
-| `expand-struct` | `program-items` + `rich-data` (+ optional `extern-structs` / `extern-struct-provides`) | 展开后的 `program-items` + `rich-data` + `structs` + `struct-provides` |
+| `load-units` | 可选 `extern-units`（+ 旧的外部元数据） | `extern-label-provides` |
 | `expand-data` | rich 数据 | 核心数据 item |
 | `flatten` | `program-items` + `data-items` (+ optional `externs` / `extern-label-provides`) | 完整链的 `program-items` + `data-items` + `names` + `exports` + `label-provides` + `module-requires` |
 | `lower-code` | optional `program-items` + optional `code` | `code`（blocks + falls） |
 | `validate` | `code` | `code`（只检查） |
-| `emit-unit` | `code` + `data-items` (+ optional `structs` / `label-provides` / `struct-provides` / `module-requires`) | 布局前 `unit` |
+| `emit-unit` | `code` + `data-items` (+ optional `label-provides` / `module-requires`) | 布局前 `unit` |
 | `layout` | `code` + `data-items` + `layout-spec` | `measured-layout` |
 | `check` | `measured-layout` | `measured-layout`（追加 problems） |
-| `bind-labels` | `measured-layout` | `bound-layout` |
-| `encode` | `bound-layout` (+ optional `structs` / `label-provides` / `struct-provides` / `unit`) | `build`（布局镜像） |
+| `bind-labels` | `measured-layout` (+ optional `exports`) | `bound-layout` |
+| `encode` | `bound-layout` (+ optional `label-provides` / `unit`) | `build`（布局镜像） |
 | `emit-program` | `build` + `code` + `data-items` (+ optional `unit` / `extern-units` / `externs`) | `program`（最终 s-exp） |
+
+核心后端只含 `validate layout check bind-labels encode`；其余层是可选功能扩展，
+不跑时对应输入不需要、`build` 里也不会出现空壳字段。
 
 ## 关键类型
 
@@ -50,9 +52,6 @@
 | 控制转移 | native: `(beq L a b)` / `(jal rd L)` / `(j L)`；显式形式 `(branch-jal …)` / `(branch-auipc-jalr …)` / `(jump-auipc-jalr …)` |
 | `(la-pcrel rd 表达式)` | 取地址；auipc+addi，8 字节 |
 | `(li rd 常量)` | 常量装载；尺寸由常量精确决定 |
-| `(struct name (field type) …)` | 前端布局定义；展开后消失 |
-| `(struct-data name (field value …) …)` | 静态数据实例；展开成 align/pad/value |
-| `(sizeof name)` / `(offsetof name field)` | 编译期整数 |
 | `code` | `(code (blocks (block 头链列表 item…) …) (falls (fall from to) …))`；backend 的代码输入，不含 CFG |
 | `(anchor 链 段名 偏移)` | measured 的 label 位置，无绝对地址 |
 | `(symbol 链 段名 偏移 地址)` | bound 的最终符号 |
@@ -61,13 +60,11 @@
 | bound-layout | `((phase bound) (origin …) (segments …) (anchors …) (symbols …) (link …) (provides …) (problems …))` |
 | `(link (base B) (symbol 链 地址) …)` | 对外的“名字 → 绝对地址”，`symbols` 的两列投影；输出里没有未解析项 |
 | `(la-pcrel-li-add rd tmp 链)` | 前端显式选择的远 PC 相对装载地址；`tmp` 必需；尺寸是**常量上界**，短出来的补 `nop` |
-| `(provides 链 …)` | 其中哪些名字是**对外**的（`flatten` 的导出集合；没有 `` (provide …) `` 时是全导出） |
-| `structs` | `(struct-def (name 链) (size n) (align n) (fields (field (name f) (type t) (offset n) (size n) (align n)) …) (padding (align (n n) (offset n) (size n)) (pad (n n) (offset n) (size n)) …)) …)` |
-| `label-provides` | `(label-provides (module (a) (provide 外部链 绝对链) …) …)`；按模块的 label 导出表 |
-| `struct-provides` | 同上，只是 struct 名字空间 |
-| `unit` | `(unit (format 1) (target …) (modules …) (declarations …))`；布局前接口 |
-| `program` | `(program (internal …) (external …))`；根 module 带 `(base B)`，offsets 存相对 base 的偏移 |
-| `build` | `(build (link …) (provides …) (structs …) (label-provides …) (struct-provides …) (unit …) (segment …) …)` |
+| `(provides 链 …)` | 其中哪些名字是**对外**的。有 `flatten` 时是导出集合；没有时 `bind-labels` 按“全导出”算 |
+| `label-provides` | [可选] `(label-provides (module (a) (provide 外部链 绝对链) …) …)`；按模块的 label 导出表 |
+| `unit` | [可选] `(unit (format 1) (target …) (modules …) (declarations …))`；布局前接口 |
+| `program` | `(program (internal …) (external …))`；有 `unit` 时根 module 带 `(base B)`，offsets 存相对 base 的偏移 |
+| `build` | `(build (link …) (provides …) [(label-provides …)] [(unit …)] (segment …) …)`；方括号字段按可选层是否运行出现 |
 | link 文件 | `link-file.rkt` 把 link 按 provides 过滤后写成**单独一个文件**，形状同 `(link …)`，可直接当下一份的输入 |
 
 ## 输入侧：外部符号
@@ -90,24 +87,7 @@
   (unit ...))
 ```
 
-`load-units` 把它转成现有的外部元数据；struct 声明在这里重新布局。
-旧的 `extern-structs` / `extern-struct-provides` / `extern-label-provides` 仍然可用。
-
-## 输入侧：外部 struct
-
-`extern-structs` 是一个可选 seed。值可以是上一份 `(build …)`、它的
-`(structs …)` 字段，或 `(struct-def …)` 列表：
-
-```scheme
-(extern-structs
-  (structs
-    (struct-def (name (lib point)) (size 8) (align 4)
-                (fields …) (padding …))))
-```
-
-外部定义直接作为已算好的布局使用；本单元可以用完整链 `(lib point)` 引用，
-也可以把上一份的 `struct-provides` 作为 `extern-struct-provides` 输入后用
-`(require lib)` / `prefix-in` / `rename-in`。
+`load-units` 把它转成现有的外部元数据；旧的 `extern-label-provides` 仍然可用。
 
 ## 输入侧：外部 label provides
 

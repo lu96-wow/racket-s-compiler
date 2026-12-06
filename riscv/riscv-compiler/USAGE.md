@@ -24,19 +24,23 @@
 ### 1.2 流水线
 
 ```text
-rich-data + program-items
-  -> expand-struct
-  -> expand-data
-  -> flatten
-  -> lower-code        ; 前端结构：blocks + falls
-  -> validate          ; 显式形式 arity/形状
-  -> emit-unit
+[可选] rich-data + program-items
+  -> [可选] expand-data
+  -> [可选] flatten
+  -> [可选] lower-code        ; 前端结构：blocks + falls
+  -> validate                 ; 显式形式 arity/形状
+  -> [可选] emit-unit         ; 布局前接口
   -> layout
   -> check
   -> bind-labels
   -> encode
-  -> emit-program
+  -> [可选] emit-program
 ```
+
+核心后端 = `(validate layout check bind-labels encode)`，只吃
+`code + data-items + layout-spec`，可用 `(run-flow target 'core seeds)` 直接跑。
+标 `[可选]` 的层是功能扩展：不写进 flow 就不需要对应输入，`build` 里也不会
+出现空壳元数据。
 
 `lower-code` 是前端结构层：把扁平 item 切成块，并记录物理 fallthrough。
 它不建 CFG、不做 DCE。前端也可以直接给后端一个 `code`，跳过 `lower-code`。
@@ -108,9 +112,7 @@ rich-data + program-items
 (build
   (link (base B) (symbol 链 地址) ...)
   (provides 链 ...)
-  (structs ...)
   (label-provides ...)
-  (struct-provides ...)
   (unit ...)
   (segment (name c) (kind code) (start ...) (size ...) (bytes #vu8...))
   ...)
@@ -127,24 +129,28 @@ rich-data + program-items
 
 ```racket
 (run-flow target 'frontend seeds)
-(run-flow target 'backend context)
+(run-flow target 'backend context)     ; = core-flow，到 build 为止
 (run-flow target '(expand-data flatten lower-code validate) seeds)
 ```
 
 ### 2.3 直接给后端 `code`
 
-如果前端已经完成切块和 fallthrough，可以只跑后端：
+如果前端已经完成切块和 fallthrough，可以只跑纯后端：
 
 ```racket
 (define ctx
-  (run-flow target
-            '(lower-code validate emit-unit layout check bind-labels encode)
+  (run-flow target 'core
             (list (cons 'code code)
                   (cons 'data-items data-items)
                   (cons 'layout-spec layout-spec))))
+
+(flow-value ctx 'build)   ; (build (link …) (provides …) (segment …) …)
 ```
 
-`code` 形状见第 9 节。
+需要 `(program …)` 壳或跨单元 `unit` 时再把这些可选层加进流，例如
+`'(core emit-program)`；需要 module 时加 `'module`。
+
+`code` 形状见第 8 节。
 
 ---
 
@@ -156,7 +162,7 @@ chain  := (name ...)        ; 非空
 form   := (head arg ...)    ; 真列表
 ```
 
-- label、模块、struct 的名字都用链。
+- label、模块的名字都用链。
 - `(label data table)` 表示链 `(data table)`，不是两个 label。
 - 裸原子只在少数位置被当作单节链；规范写法一律写链：
   `(jal x0 (end))`。
@@ -505,111 +511,7 @@ native 分支目标不固定在最后：
 
 ---
 
-## 6. struct
-
-完整规则见 [`STRUCT.md`](STRUCT.md)。这里是使用摘要。
-
-### 6.1 定义
-
-```scheme
-(struct (point)
-  (x b32)
-  (y b32))
-
-(struct (rect)
-  (p point)
-  (w b16)
-  (h b16))
-```
-
-Struct 内部还可以写：
-
-```scheme
-(align n)     ; 内部对齐，n 是 2 的正整数次幂
-(pad n)       ; 插入 n 字节空洞
-```
-
-### 6.2 类型
-
-```text
-b8 b16 b32 b64
-s8 s16 s32 s64
-ptr
-(array n type)
-另一个 struct 名
-```
-
-| 类型 | 大小 | 对齐 |
-| --- | ---: | ---: |
-| b8 / s8 | 1 | 1 |
-| b16 / s16 | 2 | 2 |
-| b32 / s32 | 4 | 4 |
-| b64 / s64 | 8 | 8 |
-| ptr | XLEN/8 | XLEN/8 |
-
-### 6.3 布局规则
-
-1. 字段按声明顺序排列；
-2. 每个字段向上对齐；
-3. `(align n)` 对齐当前 offset，并提高 struct 的 align；
-4. `(pad n)` 插空洞，不改变 align；
-5. struct 大小向上对齐到最大 align；
-6. 空 struct：size 0，align 1；
-7. 不支持 packed / bitfield / union。
-
-### 6.4 静态数据
-
-```scheme
-(label d p)
-(struct-data point
-  (x 1)
-  (y 2))
-```
-
-缺省字段补 0；字段值可以是整数或地址表达式；嵌套 struct 写成字段对；数组字段可以写 `(array ...)` 或直接写值。
-
-### 6.5 `sizeof` / `offsetof`
-
-```scheme
-(sizeof point)        ; 8
-(offsetof point y)    ; 4
-```
-
-它们是编译期整数，可以放在普通操作数位置：
-
-```scheme
-(li t0 (sizeof rect))
-```
-
-`offsetof` 只支持直接字段，不支持路径。
-
-### 6.6 动态访问
-
-短形式：
-
-```scheme
-(struct-load rd base point y)
-(struct-store base point y rs)
-(struct-address dst base rect w)
-```
-
-要求偏移在 `[-2048, 2047]`，超出报错。
-
-远形式：
-
-```scheme
-(struct-load-far rd base rect w tmp)
-(struct-store-far base rect w rs tmp)
-(struct-address-far dst base rect w tmp)
-```
-
-`tmp` 不能是 `x0`，并且要避开 `base` / `rs` 的相应限制。
-
-数组/嵌套 struct 字段用 `struct-address` 先算地址。
-
----
-
-## 7. 模块、provide、require
+## 6. 模块、provide、require
 
 模块只影响名字，不影响指令、尺寸或地址。
 
@@ -644,14 +546,14 @@ ptr
 - `provide` 可以 re-export `require` 进来的名字。
 - flatten 之后所有 label 和引用都是完整链，后续层看不到模块。
 
-struct 使用同一套模块子句，但和 label 是独立名字空间；`provide *` 同时导出本模块直接声明的 label 和 struct。
+label 使用模块子句；`provide *` 导出本模块直接声明的 label。
 
 > 同一个 `module` 不要同时出现在 `program-items` 和 `rich-data` 里；模块声明只应有一处。
 > 数据和代码需要分开时，用两个模块加 `require`，或者干脆不用模块。
 
 ---
 
-## 8. 段与 place：layout spec
+## 7. 段与 place：layout spec
 
 代码里没有 `.text` / `.data` / `.section`。段归属写在 layout spec：
 
@@ -704,9 +606,9 @@ struct 使用同一套模块子句，但和 label 是独立名字空间；`provi
 
 ---
 
-## 9. `code` 契约
+## 8. `code` 契约
 
-### 9.1 形状
+### 8.1 形状
 
 ```scheme
 (code
@@ -724,13 +626,13 @@ struct 使用同一套模块子句，但和 label 是独立名字空间；`provi
 - `falls` 只表达物理顺序 fallthrough；
 - 没有 `succ` / `root?` / CFG。
 
-### 9.2 谁产生
+### 8.2 谁产生
 
 - `lower-code`：从扁平 `program-items` 生成；
 - 前端直接 seed `code`；
 - 两者都行。`lower-code` 在同时看到 `code` 和 `program-items` 时优先使用 `code`。
 
-### 9.3 手工构造
+### 8.3 手工构造
 
 ```racket
 (require "riscv-compiler/code.rkt")
@@ -745,7 +647,7 @@ struct 使用同一套模块子句，但和 label 是独立名字空间；`provi
    (list (make-fall 0 1))))
 ```
 
-### 9.4 校验
+### 8.4 校验
 
 `validate` 会检查显式控制转移的 arity/形状，例如：
 
@@ -754,9 +656,9 @@ struct 使用同一套模块子句，但和 label 是独立名字空间；`provi
 
 ---
 
-## 10. 流水线 API
+## 9. 流水线 API
 
-### 10.1 seed
+### 9.1 seed
 
 常用 seed：
 
@@ -768,17 +670,15 @@ struct 使用同一套模块子句，但和 label 是独立名字空间；`provi
 | `code` | `(code (blocks ...) (falls ...))` |
 | `layout-spec` | 段 + place |
 | `externs` | 上一份的 `link` 表 |
-| `extern-units` | 上一份的 `unit` |
-| `extern-structs` / `extern-struct-provides` | 跨单元 struct 元数据 |
-| `extern-label-provides` | 跨单元 label 元数据 |
+| `extern-units` | [可选] 上一份的 `unit` |
+| `extern-label-provides` | [可选] 跨单元 label 元数据 |
 
-### 10.2 stage
+### 9.2 stage
 
 当前 stage：
 
 ```text
 load-units
-expand-struct
 expand-data
 flatten
 lower-code
@@ -794,19 +694,30 @@ emit-program
 默认流：
 
 ```scheme
-'(load-units expand-struct expand-data flatten lower-code validate emit-unit
+'(load-units expand-data flatten lower-code validate emit-unit
   layout check bind-labels encode emit-program)
+```
+
+纯后端流：
+
+```scheme
+core-flow = (validate layout check bind-labels encode)
 ```
 
 层组：
 
 ```scheme
-'frontend = (load-units expand-struct expand-data flatten lower-code)
-'backend  = (validate emit-unit layout check bind-labels encode emit-program)
+'core     = (validate layout check bind-labels encode)
+'data     = (expand-data)
+'lower    = (lower-code)
+'module   = (flatten)
+'frontend = (load-units expand-data flatten lower-code)
+'backend  = core-flow
 'all      = default-flow
+'full     = default-flow
 ```
 
-### 10.3 `run-flow` / `run-stage` / `compile`
+### 9.3 `run-flow` / `run-stage` / `compile`
 
 ```racket
 (run-flow target selector seeds-or-context)
@@ -825,9 +736,9 @@ emit-program
 
 ---
 
-## 11. 产物
+## 10. 产物
 
-### 11.1 measured-layout
+### 10.1 measured-layout
 
 ```scheme
 ((phase measured)
@@ -842,7 +753,7 @@ emit-program
 
 只有位置，没有绝对地址。
 
-### 11.2 bound-layout
+### 10.2 bound-layout
 
 ```scheme
 ((phase bound)
@@ -857,25 +768,24 @@ emit-program
 
 绝对地址 = 段 `start` + 段内偏移。
 
-### 11.3 build
+### 10.3 build
 
 ```scheme
 (build
   (link (base B) (symbol 链 地址) ...)
   (provides 链 ...)
-  (structs (struct-def ...) ...)
-  (label-provides ...)
-  (struct-provides ...)
-  (unit ...)
+  [(label-provides ...)]                  ; 只有 flatten 产出了模块导出才出现
+  [(unit ...)]                            ; 只有跑了 emit-unit 才出现
   (segment (name ...) (kind ...) (start ...) (size ...) (bytes #vu8...))
   ...)
 ```
 
-- `link` / `provides` / `segment` 是最终镜像；
-- `label-provides` / `struct-provides` / `structs` / `unit` 是接口元数据；
+- `link` / `provides` / `segment` 是核心产物；
+- `label-provides` / `unit` 是可选接口元数据，
+  没跑对应层时整行不出现；
 - `hole` 段 `bytes` 为空。
 
-### 11.4 program
+### 10.4 program
 
 ```scheme
 (program
@@ -895,7 +805,7 @@ emit-program
 
 ---
 
-## 12. 常见问题与 problems
+## 11. 常见问题与 problems
 
 `check` / `layout` / `bind-labels` 只把失败写进 `problems`，不抛异常；
 `encode` 遇到非空 `problems` 会拒绝出产物。
@@ -930,12 +840,11 @@ value-out-of-range
 (beq (far) a0 a0)             ; 短形式超范围，不会自动升级
 (la-pcrel t0 (far))           ; 近 la 够不着，不会自动升级
 (branch-auipc-jalr x0 beq a b (L)) ; scratch 不能是 x0
-(struct-load t0 t1 point z)   ; 未知字段
 ```
 
 ---
 
-## 13. 尺寸与范围速查
+## 12. 尺寸与范围速查
 
 | form | 尺寸 | 说明 |
 | --- | ---: | --- |
@@ -967,7 +876,7 @@ value-out-of-range
 
 ---
 
-## 14. 完整例子
+## 13. 完整例子
 
 ```racket
 #lang racket
@@ -984,11 +893,9 @@ value-out-of-range
     (jalr x0 ra 0)))
 
 (define rich-data
-  '((struct (point)
-      (x b32)
-      (y b32))
-    (label table)
-    (struct-data point (x 1) (y 2))
+  '((label table)
+    (b32 1)
+    (b32 2)
     (utf-stringz "ok")))
 
 (define layout-spec
@@ -1014,7 +921,7 @@ value-out-of-range
 
 ---
 
-## 15. 当前边界
+## 14. 当前边界
 
 不支持：
 
@@ -1024,10 +931,7 @@ value-out-of-range
 - 自动 scratch 选择；
 - ABI 默认寄存器；
 - FPR / 向量寄存器 / 舍入模式表面语法；
-- bitfield / union / packed / 显式字段偏移；
-- 动态数组下标；
-- 多层 `offsetof` 路径；
-- 自动把超范围 struct 访问变成 far 形式；
+- 具名结构体布局 / 字段访问；
 - 重定位 / 链接器格式。
 
 设计原则：
@@ -1037,13 +941,12 @@ value-out-of-range
 
 ---
 
-## 16. 文档索引
+## 15. 文档索引
 
 | 文档 | 内容 |
 | --- | --- |
 | [`SYNTAX.md`](SYNTAX.md) | 表面语法细节 |
 | [`RICH-DATA.md`](RICH-DATA.md) | rich-data 完整数据语法 |
-| [`STRUCT.md`](STRUCT.md) | struct 完整布局、静态数据、字段访问 |
 | [`IR.md`](IR.md) | 层间 s-exp 类型 |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 分层地图与 stage |
 | [`flow/DESIGN.md`](flow/DESIGN.md) | 流水线与硬边界 |

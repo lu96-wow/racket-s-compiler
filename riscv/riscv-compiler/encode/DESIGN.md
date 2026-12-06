@@ -23,11 +23,13 @@
 ```racket
 (build (link (base B) (symbol 链 地址) …)
        (provides 链 …)
-       (structs (struct-def …) …)
-       (label-provides (module 链 (provide 外部链 绝对链) …) …)
-       (struct-provides (module 链 (provide 外部链 绝对链) …) …)
+       [(label-provides (module 链 (provide 外部链 绝对链) …) …)]   ; 可选
+       [(unit …)]                                   ; 可选
        (segment (name …) (kind …) (start …) (size …) (bytes #vu8…)) …)
 ```
+
+核心产物只有 `link` / `provides` / `segment`；方括号行只在对应层运行时搬运，
+没有就整行省略（不写空壳）。
 
 本层处理的 item：`label` / `pad` / `bytes` / `fill` / `value` / `reserve` / `inline-data` /
 真指令 / `li` / `la-pcrel` / `la-pcrel-li-add` / `branch-jal` / `branch-auipc-jalr` / `jump-auipc-jalr`。

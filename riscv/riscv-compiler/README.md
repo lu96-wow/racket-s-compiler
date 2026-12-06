@@ -7,24 +7,29 @@ RISC-V s-expression 汇编器。
 ## 流水线
 
 ```text
-rich-data + program-items
-  -> expand-struct
-  -> expand-data
-  -> flatten
-  -> lower-code        ; 前端结构: blocks + falls
-  -> validate          ; 显式形式 arity/形状
-  -> emit-unit         ; 布局前接口
+[可选] rich-data + program-items
+  -> [可选] expand-data
+  -> [可选] flatten
+  -> [可选] lower-code        ; 前端结构: blocks + falls
+  -> validate                 ; 显式形式 arity/形状
+  -> [可选] emit-unit         ; 布局前接口
   -> layout
   -> check
   -> bind-labels
   -> encode
-  -> emit-program
+  -> [可选] emit-program
 ```
+
+核心后端只有 `(validate layout check bind-labels encode)`（`core-flow`），
+输入 `code + data-items + layout-spec`。module / 跨单元接口 / program 壳
+都是可选功能：不选进 flow 就不需要对应输入，产物里也不会出现空的元数据字段。
 
 输入是 canonical native；没有可选别名层。
 
 ```racket
-`(load-units expand-struct expand-data flatten lower-code validate emit-unit layout check bind-labels encode emit-program)`
+core-flow    = '(validate layout check bind-labels encode)
+default-flow = '(load-units expand-data flatten lower-code validate emit-unit
+                 layout check bind-labels encode emit-program)
 ```
 
 `lower-code` 只做前端结构（blocks + falls），不建 CFG、不做 DCE。`layout` 只度量位置；`check` 只检查前端显式选择的跳转/地址形式，不改尺寸。
@@ -53,7 +58,6 @@ canonical 操作数顺序来自 `riscv-asm` 的 `instruction-info-operands`，�
 | [`USAGE.md`](USAGE.md) | **完整使用手册：语法、API、流水线、产物、边界** |
 | [`SYNTAX.md`](SYNTAX.md) | native 表面语法 |
 | [`RICH-DATA.md`](RICH-DATA.md) | rich-data 的完整数据语法与展开规则 |
-| [`STRUCT.md`](STRUCT.md) | struct 布局、静态数据、字段访问与最终导出 |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | 分层地图与 stage |
 | [`IR.md`](IR.md) | 层间 IR 类型 |
 | [`DATA.md`](DATA.md) | 数据形状、解析入口、共享解析器与重复逻辑清单 |
