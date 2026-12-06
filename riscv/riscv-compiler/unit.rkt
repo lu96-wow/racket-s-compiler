@@ -80,20 +80,20 @@
   (define row (assq 'declarations (cdr unit)))
   (if row (cdr row) '()))
 
-(define (unit->label-decls units)
+;; unit 里的 label 行: (label 链 kind)
+(define (unit-label-rows units)
   (append*
    (for/list ([unit (in-list units)])
      (for/list ([d (in-list (unit-declaration-rows unit))]
                 #:when (and (form? d) (eq? (car d) 'label) (>= (length d) 3)))
        d))))
 
+(define (unit->label-decls units)
+  (unit-label-rows units))
+
 (define (unit->label-kinds units)
-  (define h (make-hash))
-  (for ([unit (in-list units)])
-    (for ([d (in-list (unit-declaration-rows unit))]
-          #:when (and (form? d) (eq? (car d) 'label) (>= (length d) 3)))
-      (hash-set! h (cadr d) (caddr d))))
-  h)
+  (for/hash ([d (in-list (unit-label-rows units))])
+    (values (cadr d) (caddr d))))
 
 ;; ---------------------------------------------------------------------------
 ;; 入口

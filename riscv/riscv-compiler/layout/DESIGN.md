@@ -7,6 +7,9 @@
 放置与度量：把块/数据游程放进段，算偏移、尺寸，记 `anchors`，只报放置类
 `problems`。**不产出绝对地址，也不选控制转移形式。**
 
+段行的读取也集中在这里：`forms.rkt` 提供 `segment-field` / `segment-field*` /
+`segment-items`，`layout` / `check` / `bind-labels` / `encode` 共用同一套字段名。
+
 ## 相关 s-exp
 
 输入：
@@ -33,7 +36,11 @@ data-items                               ; label / bytes / fill / pad / value / 
 
 本层认识的数据 item：`label` / `bytes` / `fill` / `value` / `align` / `pad` / `reserve`。
 code 段还认识 `inline-data`（内部只含 `value` / `bytes` / `fill`）。
-其余 item 一律当不透明代码：4 字节，`c.*` 2 字节。
+其余 item 一律按不透明代码度量：`c.*` 2 字节，其它 4 字节。
+
+**4 字节只是尺寸兜底，不是“能原样编码”的承诺。** 本层不检查指令合法性；
+未知指令或非 form 的 code item 会在 `encode` 被拒绝。要写任意机器码需要显式
+raw item，当前没有这个 IR。
 
 ## item 类别
 
@@ -74,7 +81,8 @@ code 段还认识 `inline-data`（内部只含 `value` / `bytes` / `fill`）。
 - `place` 按精确链匹配；命中的块是锚点，后续块跟随；数据游程不跟随。
 - `align` 在度量时换算成精确事实；产物写事实，不写请求。
   补出来的是 `(pad n)` 还是 `(reserve n)` 由段 kind 定（见上）。
-- 不透明代码的兜底 `4 字节 / 'code` 是设计，不是漏检。
+- 不透明代码的兜底 `4 字节 / 'code` 只用于度量，不是漏检；
+  能不能编码由 `encode` 判断，当前不存在“原样输出任意 4 字节”的通道。
 - 地址求解：段声明里 `(start …)` 是解、可以缺省；缺省时 `start = align-up 游标 align`，
   游标等于上一个段的 `end`，起点是 spec 的 `(origin …)`。`(size …)` 会变成
   `end = start + size`。求解后各层只看到整数地址。

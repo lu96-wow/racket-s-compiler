@@ -61,7 +61,7 @@
 | `(la-pcrel-li-add rd tmp 链)` | 前端显式选择的远 PC 相对装载地址；`tmp` 必需；尺寸是**常量上界**，短出来的补 `nop` |
 | `(provides 链 …)` | 本镜像里的全部 label 链 |
 | `unit` | [可选] `(unit (format 1) (target …) (declarations (label 链 kind) …))`；布局前接口 |
-| `program` | `(program (internal …) (external …))`；offsets 存相对 link 表 base 的偏移 |
+| `program` | `(program (internal …) (external …))`；offsets 存相对 link 表 base 的偏移；无 label head 的 block 在 `functions` 里是 `(function () (body …))` |
 | `build` | `(build (link …) (provides …) [(unit …)] (segment …) …)`；方括号字段按可选层是否运行出现 |
 | link 文件 | `link-file.rkt` 把 link 按 provides 过滤后写成**单独一个文件**，形状同 `(link …)`，可直接当下一份的输入 |
 

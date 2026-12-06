@@ -36,6 +36,9 @@
 `inline-data` 是 code item，但编码时按内部 `value` / `bytes` / `fill` 写字节，
 不交给 `encode-code`；`value` 的地址表达式用同一张符号表求值。
 
+`layout` 对未知 code item 的 4 字节只是尺寸兜底。本层仍要求 code item 是 form，
+并且指令能查到编码；未知指令和非 form item 都会在这里报错，不会原样写 4 字节。
+
 `la-pcrel-li-add` 用固定的 `auipc + li + add` 展开（不管 delta 多大都不缩回近形式），
 然后按 `item-size` 给的固定上界（rv64 40B）**补 nop**：li 的实际长度取决于 delta，
 而 layout 记的是上界 —— 两边必须一致，否则后面的 offset 全错。

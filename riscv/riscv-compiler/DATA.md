@@ -113,6 +113,10 @@
 - `external` 的 label 声明来自 `extern-units`。
 - **offsets 里是相对 link 表 base 的偏移**。
 - 数据对象是 `(data (链 ...) item ...)`；函数是 `(function (链 ...) (body item ...))`。
+- 同一位置的多个数据 label 依次写在 body 前：`(data (d a) (d b) item ...)`。
+- 没有 label head 的 code block 是**匿名块**，写成 `(function () (body item ...))`。
+  它通常承载 `inline-data`；因为没有名字，不进 `declarations`，也没有对应 offset。
+  保留在 `functions` 里是为了不丢 code 段的 block/item 顺序。
 
 ### 5.4 build（布局镜像）
 

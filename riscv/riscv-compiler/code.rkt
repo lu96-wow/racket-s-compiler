@@ -76,9 +76,7 @@
 ;; ---------------------------------------------------------------------------
 
 (define (code->sexp c)
-  (list 'code
-        (cons 'blocks (code-blocks c))
-        (cons 'falls (code-falls c))))
+  (make-code (code-blocks c) (code-falls c)))
 
 ;; 收:
 ;;   (code (blocks ...) (falls ...))

@@ -50,36 +50,40 @@
 ;; 入口
 ;; ---------------------------------------------------------------------------
 
+;; 扫一个输入: 返回 (values 输出 item 列表 下一个位置槽)。
+;; 名字表跨输入共享; 相邻 label 属于同一个槽, 非 label 之后的下一条 label 开新槽。
+(define (scan-input input names slot)
+  (define-values (rev-out _previous-was-label? _emitted-here slot*)
+    (for/fold ([rev-out '()] [previous-was-label? #f] [emitted-here '()] [slot slot])
+              ([it (in-list (as-items input))])
+      (check-item! it)
+      (cond
+        [(label-ish? it)
+         (define slot* (if previous-was-label? slot (add1 slot)))
+         (define chain (cdr it))
+         (define known (hash-ref names chain #f))
+         (when known
+           (unless (= known slot*)
+             (error 'flatten "label ~s is defined in two places" chain)))
+         (unless known (hash-set! names chain slot*))
+         (if (member chain emitted-here)
+             (values rev-out #t emitted-here slot*)     ; 同位置重复名字只写一次
+             (values (cons it rev-out) #t (cons chain emitted-here) slot*))]
+        [else
+         (values (cons it rev-out) #f '() slot)])))
+  (values (reverse rev-out) slot*))
+
 ;; flatten-inputs : (listof 输入)
 ;; -> (values (listof 原样 item 列表) 名字表)
 ;;   名字表 : 链 -> 位置槽。相邻的 label 形式属于同一个槽。
 ;;   多个输入共享一张名字表；输入顺序和 item 顺序都保持不变。
 (define (flatten-inputs inputs)
   (define names (make-hash))
-  (define slot -1)
-  (define outs
-    (for/list ([in (in-list inputs)])
-      (define-values (rev-out _prev _emitted)
-        (for/fold ([rev-out '()] [previous-was-label? #f] [emitted-here '()])
-                  ([it (in-list (as-items in))])
-          (check-item! it)
-          (cond
-            [(label-ish? it)
-             (unless previous-was-label? (set! slot (add1 slot)))
-             (define chain (cdr it))
-             (define known (hash-ref names chain #f))
-             (cond
-               [known
-                (unless (= known slot)
-                  (error 'flatten "label ~s is defined in two places" chain))]
-               [else (hash-set! names chain slot)])
-             (if (member chain emitted-here)
-                 (values rev-out #t emitted-here)      ; 同位置重复名字只写一次
-                 (values (cons it rev-out) #t (cons chain emitted-here)))]
-            [else
-             (values (cons it rev-out) #f '())])))
-      (reverse rev-out)))
-  (values outs names))
+  (define-values (outs _slot)
+    (for/fold ([outs '()] [slot -1]) ([input (in-list inputs)])
+      (define-values (out slot*) (scan-input input names slot))
+      (values (cons out outs) slot*)))
+  (values (reverse outs) names))
 
 ;; flatten-program : (listof item) -> (listof item)   ; 单个输入
 (define (flatten-program prog)

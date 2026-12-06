@@ -415,7 +415,7 @@ label head，且前一个 block 必须以 `ends-block?` 的 item（`jal` / `j` /
 | `inline-data item ...` | 内部 `value` / `bytes` / `fill` 的尺寸之和 | code 收；内部不能有 `align` |
 | `reserve n` | `n` | 只占位置，hole 收 |
 | `c.*` 真指令 | 2 | 压缩指令 |
-| 普通真指令 | 4 | 当前实现的不透明兜底 |
+| 普通真指令 / 未知 form | 4 | 尺寸兜底；encode 仍会拒绝未知指令 |
 | `li` | 4 / 8 / 12 / … / 32 | 由常量决定 |
 | `la-pcrel` | 8 | `auipc + addi` |
 | `branch-jal` | 8 | 反向分支 + `jal` |

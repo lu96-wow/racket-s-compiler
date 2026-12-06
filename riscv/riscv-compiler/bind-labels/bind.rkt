@@ -17,14 +17,14 @@
 
 (require racket/list
          "../sexp.rkt"
-         "../meta.rkt"
          (only-in "../layout/layout.rkt"
                   layout-phase layout-origin layout-externs
                   layout-problems
                   layout-segments layout-anchors)
          (only-in "../layout/forms.rkt"
                   value-form? value-width value-payload
-                  inline-data-form? inline-data-items))
+                  inline-data-form? inline-data-items
+                  segment-field segment-items))
 
 (provide bind-labels
          bound-layout?
@@ -38,9 +38,6 @@
 ;; ---------------------------------------------------------------------------
 ;; 符号表
 ;; ---------------------------------------------------------------------------
-
-(define (segment-field seg key)
-  (tag-ref* 'bind-labels seg key #f))
 
 ;; anchor 行 (anchor 链 段名 偏移) -> 符号行 (symbol 链 段名 偏移 绝对地址)
 ;; 外部符号行: 地址已知的就是 (symbol 链 #f #f 地址) —— 段名/偏移是空的,
@@ -82,9 +79,6 @@
 ;; 行只来自 anchors, 所以**输出里不会出现未解析的行**; 输出可以直接当
 ;; 另一个镜像的输入用(缺口不随表传播)。
 ;;
-;; 行只来自 anchors, 所以**输出里不会出现未解析的行**;
-;; 输出可以直接当另一个镜像的输入用(缺口不随表传播)。
-;;
 ;; 两份输出必须可逐字节比较: 按地址升序, 同址按链的写法排序。
 
 (define (make-link base rows)
@@ -104,8 +98,8 @@
 (define (chain-string chain) (format "~a" chain))
 
 (define (link-row<? a b)
-  (define x (list-ref a 2))
-  (define y (list-ref b 2))
+  (define x (caddr a))
+  (define y (caddr b))
   (cond
     [(< x y) #t]
     [(> x y) #f]
@@ -159,23 +153,20 @@
   (when (and n (not (fits-width? n (value-width it))))
     (problem! `(value-out-of-range ,seg-name ,off ,it ,n))))
 
-;; inline-data 内的 value 和 data 段的 value 走同一套宽度检查。
-(define (check-inline-value-widths seg-name off it symbols problem!)
-  (when (inline-data-form? it)
-    (for ([x (in-list (inline-data-items it))])
-      (when (value-form? x)
-        (check-value-width seg-name off x symbols problem!)))))
-
+;; value 的载体: 数据段里直接一条 (value …), 或 inline-data 里的一条。
 (define (check-value-widths segments symbols problem!)
   (for ([seg (in-list segments)])
     (define seg-name (segment-field seg 'name))
-    (define items-hit (assoc 'items (cdr seg)))
-    (for ([entry (in-list (if items-hit (cdr items-hit) '()))])
+    (for ([entry (in-list (segment-items seg))])
       (define off (cadr entry))
       (define it (caddr entry))
       (when (value-form? it)
         (check-value-width seg-name off it symbols problem!))
-      (check-inline-value-widths seg-name off it symbols problem!))))
+      ;; inline-data 内的 value 和 data 段的 value 走同一套宽度检查。
+      (when (inline-data-form? it)
+        (for ([x (in-list (inline-data-items it))]
+              #:when (value-form? x))
+          (check-value-width seg-name off x symbols problem!))))))
 
 (define (check-segment-overflow segments problem!)
   (for ([seg (in-list segments)])
@@ -207,8 +198,8 @@
                              (extern-symbols (or (layout-externs measured) '()))))
      (define origin (layout-origin measured))
 
-     (define extra '())
-     (define (problem! p) (set! extra (cons p extra)))
+     (define new-problems '())
+     (define (problem! p) (set! new-problems (cons p new-problems)))
      (check-value-widths segments symbols problem!)
      (check-segment-overflow segments problem!)
 
@@ -227,7 +218,7 @@
            ;; 对外承诺哪些名字; 顺序跟 link 表一致, 地址不重复存
            (cons 'provides provided)
            (cons 'problems (append (layout-problems measured)
-                                   (reverse extra))))]
+                                   (reverse new-problems))))]
     [else
      (error 'bind-labels
             "需要 measured-layout，拿到的是: ~e"

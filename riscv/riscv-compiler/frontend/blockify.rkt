@@ -61,13 +61,15 @@
   (define blocks
     (for/list ([entry (in-list raw)])
       (make-block (car entry) (cdr entry))))
+  ;; 相邻块成对检查: 前一块最后一条会落下, 才有 (fall i i+1)。
+  (define (last-item b)
+    (define items (block-items b))
+    (and (pair? items) (last items)))
   (define falls
     (for/list ([b (in-list blocks)]
+               [_next (in-list (cdr blocks))]
                [i (in-naturals)]
-               #:when (< (add1 i) (length blocks))
-               #:do [(define last-insn (and (pair? (block-items b))
-                                            (last (block-items b))))]
-               #:when (falls-through? last-insn))
+               #:when (falls-through? (last-item b)))
       (make-fall i (add1 i))))
   (make-code blocks falls))
 

@@ -17,10 +17,13 @@
 ;;;
 ;;; internal 是本程序定义的；external 是本程序引用但不在本程序里的。
 ;;; 名字就是 label 链，没有 module 壳。
+;;;
+;;; 没有 label head 的 code block 是匿名块，在 functions 里写成
+;;; (function () (body item ...))。它通常承载 inline-data；因为无名字，
+;;; 不进 declarations，也没有对应 offset。
 
 (require racket/list
          "sexp.rkt"
-         "meta.rkt"
          "unit.rkt"
          (only-in "code.rkt" code-blocks block-head block-items)
          (only-in "externs.rkt" extern-link-tables))
@@ -45,9 +48,10 @@
   (if row (cadr row) '(base 0)))
 
 ;; 连续 label + items 组成一个 data 块。
+;; labels 是"链的列表": 一个位置可能有多个名字 ((d a) (d b))。
 (define (split-data-runs items)
   (define runs '())
-  (define cur-labels '())
+  (define cur-labels '())              ; 逆序的链列表
   (define cur-items '())
   (define (flush!)
     (when (or (pair? cur-labels) (pair? cur-items))
@@ -58,16 +62,18 @@
     (cond
       [(label-form? it)
        (when (pair? cur-items) (flush!))
-       (set! cur-labels (append (reverse (cdr it)) cur-labels))]
+       (set! cur-labels (cons (cdr it) cur-labels))]
       [else (set! cur-items (cons it cur-items))]))
   (flush!)
   (reverse runs))
 
+;; 单 label 仍是 (data (d table) body ...);
+;; 同一位置多 label 写成 (data (d a) (d b) body ...)。
 (define (data-runs->sexp items)
   (for/list ([run (in-list (split-data-runs items))])
     (define labels (car run))
     (define body (cadr run))
-    (cons 'data (cons labels body))))
+    (cons 'data (append labels body))))
 
 (define (code-blocks->functions code)
   (for/list ([b (in-list (code-blocks code))])

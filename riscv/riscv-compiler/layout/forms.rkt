@@ -8,6 +8,7 @@
 ;;; (真指令名单不在本层维护; 编不出来是后面编码层的事)
 
 (require "../sexp.rkt"
+         "../meta.rkt"
          (only-in "../code/insn.rkt"
                   branch-instruction? jump-instruction?
                   jump-target jump-target-position)
@@ -31,7 +32,8 @@
          item-kind item-size item-kind-allowed-in?
          branch-form? jump-form? control-form? control-target control-target-position
          form-range
-         segment-form? segment-kind?)
+         segment-form? segment-kind?
+         segment-field segment-field* segment-items)
 
 ;; ---------------------------------------------------------------------------
 ;; 基本形状
@@ -68,6 +70,28 @@
 ;;   code = 可执行;  data = 数据;  hole = 只有位置, 文件里没有字节。
 ;; hole 的"内容"不归本产物定义: 由加载器 / 程序 / 硬件决定。
 (define (segment-kind? k) (memq k '(code data hole)))
+
+;; ---------------------------------------------------------------------------
+;; 段行读取
+;;
+;; 段行的形状只有一处定义:
+;;   (segment (name s) (kind k) (start a) (end b) (align n) (items ...) (size z))
+;;
+;; layout 的输入声明允许省略 start/end/size, 用 segment-field*;
+;; layout 之后的行字段齐全, 用 segment-field。items 行本身是多值行, 单独读。
+;; ---------------------------------------------------------------------------
+
+(define (segment-field seg key)
+  (tag-ref 'segment seg key))
+
+(define (segment-field* seg key default)
+  (tag-ref* 'segment seg key default))
+
+(define (segment-items seg)
+  (define row (and (form? seg) (assq 'items (cdr seg))))
+  (unless row
+    (error 'segment "segment 需要 (items ...): ~e" seg))
+  (cdr row))
 
 ;; ---------------------------------------------------------------------------
 ;; 分类
@@ -144,7 +168,7 @@
      (for/sum ([it (in-list (inline-data-items x))])
        (data-item-size it))]
     ;; 指令 / 显式展开形式统一交给 riscv-help/size.rkt。
-    ;; 不认识的 code item 由它按 4 字节兜底，和 encode 的不透明代码一致。
+    ;; 不认识的 code item 按 4 字节兜底: 这里只度量, 是否可编码由 encode 判断。
     [(and (form? x) (symbol? (car x)))
      (instruction-size* x #:word-size (target-xlen target))]
     [else 4]))

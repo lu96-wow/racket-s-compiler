@@ -507,11 +507,15 @@ head，控制目标不可能落进去。
 
 ### 6.10 `program.rkt` / `emit-program`
 
-确认 `inline-data` 作为 function body item 能原样通过：
+最终选择：没有 label head 的 code block 作为匿名块保留在 `functions`：
 
-- 不产生 function/label 元数据；
-- 不参与 `functions` 的 body 过滤；
-- 如果 program 层按 item 分类，需要把 `inline-data` 当普通 item 保留。
+```scheme
+(function () (body (align 8) (inline-data ...)))
+```
+
+- 不产生 label 元数据，因此不进 `declarations`，也没有对应 offset；
+- 但不再丢弃这个 block，body 原样保留，避免 code 段 item 顺序丢失；
+- 这比“把 inline-data 塞进前一个函数 body”更符合“它是独立 block”的事实。
 
 如果 program 层只接收 code items，`inline-data` 已经在 code 内，应该透明。
 

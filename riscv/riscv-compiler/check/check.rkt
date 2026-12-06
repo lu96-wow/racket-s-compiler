@@ -23,7 +23,6 @@
 
 (require racket/list
          "../sexp.rkt"
-         "../meta.rkt"
          (only-in "../layout/layout.rkt"
                   layout-phase layout-segments layout-anchors
                   layout-problems layout-externs)
@@ -37,12 +36,6 @@
 ;; ---------------------------------------------------------------------------
 ;; 小工具
 ;; ---------------------------------------------------------------------------
-
-(define (segment-field seg key)
-  (tag-ref* 'check seg key #f))
-
-(define (segment-items seg)
-  (cdr (assoc 'items (cdr seg))))
 
 (define (set-layout-field layout key value)
   (for/list ([row (in-list layout)])
@@ -183,23 +176,25 @@
     (when (and a b (same-register? a b))
       (problem! `(bad-scratch
                   ,(site-seg s) ,(site-off s) ,it))))
-  (case (car it)
-    [(branch-auipc-jalr)
-     (zero! (branch-auipc-jalr-scratch it))]
-    [(jump-auipc-jalr)
-     (zero! (jump-auipc-jalr-base it))]
-    [(la-pcrel-li-add)
-     (define tmp (la-pcrel-li-add-tmp it))
-     (zero! tmp)
-     ;; auipc rd ; li tmp ; add rd,rd,tmp: tmp 不能和 rd 重合
-     (distinct! (cadr it) tmp)]
-    [else (void)]))
+  ;; 不透明 code item 可能是原子(forms.rkt 允许), 不是 form 就没有寄存器操作数。
+  (when (form? it)
+    (case (car it)
+      [(branch-auipc-jalr)
+       (zero! (branch-auipc-jalr-scratch it))]
+      [(jump-auipc-jalr)
+       (zero! (jump-auipc-jalr-base it))]
+      [(la-pcrel-li-add)
+       (define tmp (la-pcrel-li-add-tmp it))
+       (zero! tmp)
+       ;; auipc rd ; li tmp ; add rd,rd,tmp: tmp 不能和 rd 重合
+       (distinct! (cadr it) tmp)]
+      [else (void)])))
 
 ;; ---------------------------------------------------------------------------
 ;; 近 la-pcrel: 够不着就报错, 让前端显式改写成 la-pcrel-li-add
 ;; ---------------------------------------------------------------------------
 
-(define (check-la s positions unlinked xlen problem!)
+(define (check-la-reach s positions unlinked xlen problem!)
   (define it (site-item s))
   (when (la-pcrel-form? it)
     (define expr (last it))
@@ -214,22 +209,23 @@
 ;; 数据里的地址值: 只检查链存在; 宽度由 bind-labels 用最终地址查
 ;; ---------------------------------------------------------------------------
 
-(define (check-value s positions unlinked problem!)
+;; 一个 value 的载荷: 整数已经查过值域, 地址表达式才需要查链是否存在。
+(define (check-value-payload s v positions unlinked problem!)
+  (unless (exact-integer? v)
+    (check-chains s v positions unlinked problem!)))
+
+(define (check-value-chains s positions unlinked problem!)
   (define it (site-item s))
   (when (value-form? it)
-    (define v (value-payload it))
-    (when (not (exact-integer? v))
-      (check-chains s v positions unlinked problem!))))
+    (check-value-payload s (value-payload it) positions unlinked problem!)))
 
 ;; inline-data 里的 value 和 data 段的 value 用同一套地址表达式检查。
-(define (check-inline-data s positions unlinked problem!)
+(define (check-inline-value-chains s positions unlinked problem!)
   (define it (site-item s))
   (when (inline-data-form? it)
     (for ([x (in-list (inline-data-items it))])
       (when (value-form? x)
-        (define v (value-payload x))
-        (when (not (exact-integer? v))
-          (check-chains s v positions unlinked problem!))))))
+        (check-value-payload s (value-payload x) positions unlinked problem!)))))
 
 ;; ---------------------------------------------------------------------------
 ;; 入口
@@ -255,9 +251,9 @@
       (define s (site seg-name off it (+ start off)))
       (check-control s positions unlinked xlen problem!)
       (check-scratch s problem!)
-      (check-la s positions unlinked xlen problem!)
-      (check-value s positions unlinked problem!)
-      (check-inline-data s positions unlinked problem!)))
+      (check-la-reach s positions unlinked xlen problem!)
+      (check-value-chains s positions unlinked problem!)
+      (check-inline-value-chains s positions unlinked problem!)))
 
   (set-layout-field layout 'problems
                     (append (layout-problems layout)

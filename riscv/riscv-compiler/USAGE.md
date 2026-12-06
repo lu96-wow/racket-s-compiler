@@ -755,6 +755,16 @@ core-flow = (validate layout check bind-labels encode)
 
 offsets 里是相对 link 表 base 的偏移。
 
+没有 label head 的 code block 是匿名块，在 `functions` 里写成：
+
+```scheme
+(function () (body item ...))
+```
+
+它通常承载 `inline-data`。因为 block 没有名字链，所以它不会出现在
+`declarations` 里，也没有对应的 `offset`；保留在 `functions` 里是为了
+不丢 code 段的 block/item 顺序。
+
 ---
 
 ## 10. 常见问题与 problems
@@ -809,7 +819,7 @@ value-out-of-range
 | `inline-data item ...` | 内部 `value` / `bytes` / `fill` 尺寸之和 | code；内部不能有 `align` |
 | `reserve n` | `n` | 只占位置，hole |
 | `c.*` 指令 | 2 | 压缩 |
-| 普通真指令 | 4 | 当前不透明兜底 |
+| 普通真指令 / 未知 form | 4 | 尺寸兜底；encode 仍会拒绝未知指令 |
 | `li` | 4 / 8 / 12 / … / 32 | 由常量决定 |
 | `la-pcrel` | 8 | `auipc + addi` |
 | `la-pcrel-li-add` | rv64 固定 40 | 短出来补 `nop` |

@@ -27,8 +27,7 @@
 ;;; (offset k ...) 是**断言**: 写出去的字节数必须正好让它落在 k。
 ;;; 不符说明 layout 和 encode 对尺寸的理解不一致, 直接报错(这是抓这类 bug 的地方)。
 
-(require "../meta.rkt"
-         (only-in "../layout/layout.rkt"
+(require (only-in "../layout/layout.rkt"
                   layout-problems layout-phase layout-segments)
          "../layout/forms.rkt"
          (only-in "../bind-labels/bind.rkt"
@@ -49,9 +48,6 @@
 ;; 小工具
 ;; ---------------------------------------------------------------------------
 
-(define (segment-field seg key) (tag-ref 'encode seg key))
-(define (segment-items seg) (cdr (assoc 'items (cdr seg))))
-
 ;; (offset k ...) 是断言: 走到这条 item 时, 已落的位置必须正好是 k。
 ;; 两种段(材料化 / hole)共用同一条断言, 所以两边的报错不会分叉。
 (define (check-offset! name at reached it)
@@ -61,10 +57,10 @@
            name at reached it)))
 
 ;; 符号行是 (symbol 链 段名 偏移 绝对地址); 查找/取地址复用 bind-labels 的实现
-(define (resolve-symbol symbols chain addend)
+(define (resolve-symbol symbols chain)
   (define row (symbol-row symbols chain))
   (unless row (error 'encode "undefined symbol: ~s" chain))
-  (+ (symbol-address row) addend))
+  (symbol-address row))
 
 (define (value->bytes w v symbols)
   (integer->bytes w (eval-symbol-address v symbols)))
@@ -78,7 +74,7 @@
      (define pos (control-target-position it))
      (define ops (cdr it))
      (append (take ops pos)
-             (list (- (resolve-symbol symbols target 0) here))
+             (list (- (resolve-symbol symbols target) here))
              (drop ops (add1 pos)))]
     [else (cdr it)]))
 
@@ -90,14 +86,16 @@
 ;; 用 zero-register? 判 link, 整数 / x 名 / 别名都能正确分派。
 ;; 输出寄存器一律用架构名(x0..x31), 不写 ABI 别名。
 
-(define (branch-distance it here symbols index)
-  (define target (normalize-path (list-ref it index)))
-  (- (resolve-symbol symbols target 0) here))
+;; 显式形式的目标都在 `code/insn.rkt` 的 jump-target-position 里定义;
+;; 这里不重复猜操作数下标。
+(define (control-distance it here symbols)
+  (define target (normalize-path (control-target it)))
+  (- (resolve-symbol symbols target) here))
 
 ;; (branch-jal cond rs1 rs2 L) = 反向条件分支 + jal
 (define (encode-branch-jal it here symbols)
   (define cond (cadr it))
-  (define d (branch-distance it here symbols 4))
+  (define d (control-distance it here symbols))
   (native-branch-long cond
                       (register->number (caddr it))
                       (register->number (cadddr it))
@@ -108,7 +106,7 @@
 (define (encode-branch-auipc-jalr it here symbols)
   (define s (cadr it))
   (define cond (caddr it))
-  (define d (branch-distance it here symbols 5))
+  (define d (control-distance it here symbols))
   (native-branch-long cond
                       (register->number (cadddr it))
                       (register->number (list-ref it 4))
@@ -120,8 +118,7 @@
 (define (encode-jump-auipc-jalr it here symbols)
   (define link (cadr it))
   (define base (caddr it))
-  (define target (normalize-path (cadddr it)))
-  (define d (- (resolve-symbol symbols target 0) here))
+  (define d (control-distance it here symbols))
   (define-values (hi lo) (split-hi-lo d))
   (list (list 'auipc base hi)
         (list 'jalr link base lo)))
@@ -140,15 +137,20 @@
     (error 'encode "(la-pcrel-li-add …) 展开成 ~a 字节, 超过 layout 给的 ~a" used total))
   (values insns (- total used)))
 
-;; 一条代码 item 可能展开成几条真指令, 逐条交给 emit! 写出去。
+;; 一条代码 item 可能展开成几条真指令; 返回值是 byte list 的列表。
 ;;   plain  : 操作数里可能有链, 先换成偏移
 ;;   显式形式 / li / la-pcrel : riscv-help 已经给出带数字偏移的真指令
-(define (encode-code target it here symbols emit!)
+(define (encode-code-bytes target it here symbols)
+  (define chunks '())
+  (define (emit! bs) (set! chunks (cons bs chunks)))
   (define (emit-instruction! name operands)
     (define-values (word n) (encode-instruction target name operands))
     (emit! (integer->bytes n word)))
   (define (emit-all! insns)
-    (for ([i (in-list insns)]) (emit-instruction! (car i) (cdr i))))
+    (for ([i (in-list insns)])
+      (emit-instruction! (car i) (cdr i))))
+  (unless (form? it)
+    (error 'encode "code item 不是可编码的指令形式: ~e" it))
   (case (car it)
     [(la-pcrel-li-add)
      (define-values (insns pad) (la-pcrel-li-add-expansion target it here symbols))
@@ -162,11 +164,32 @@
     ;; (la-pcrel rd expr): auipc + addi, 8 字节; layout/check 已经保证够得着
     [(la-pcrel) (define d (- (eval-symbol-address (caddr it) symbols) here))
                 (emit-all! (load-pcrel (cadr it) d))]
-    [else (emit-instruction! (car it) (operands-at it here symbols))]))
+    [else (emit-instruction! (car it) (operands-at it here symbols))])
+  (reverse chunks))
 
 ;; ---------------------------------------------------------------------------
 ;; 段
 ;; ---------------------------------------------------------------------------
+
+;; 一条 item 占多少字节由它自己决定; 两种段共用同一个 offset 游标与断言。
+;; handle-item 返回"这条 item 推进了多少字节"。
+(define (walk-segment name start entries handle-item)
+  (define cursor 0)
+  (for ([entry (in-list entries)])
+    (define at (cadr entry))
+    (define it (caddr entry))
+    (check-offset! name at cursor it)
+    (set! cursor (+ cursor (handle-item it (+ start at)))))
+  cursor)
+
+;; value / bytes / fill 是数据 item 的三种落字节方式; data 段和 inline-data 共用。
+(define (data-item-bytes x symbols)
+  (cond
+    [(value-form? x)
+     (value->bytes (value-width x) (value-payload x) symbols)]
+    [(bytes-form? x) (cdr x)]
+    [(fill-form? x) (make-list (cadr x) (caddr x))]
+    [else (error 'encode "bad data item: ~e" x)]))
 
 ;; hole 段: 地址范围存在, 文件里没有字节。
 ;; 本层**不解释**这些地址里放的是什么 —— 由加载器 / 程序 / 硬件定义, 与产物无关;
@@ -175,20 +198,21 @@
 ;; 出现别的说明 layout 和 encode 对"这段是不是洞"的理解不一致, 直接报错。
 (define (encode-hole-segment seg)
   (define name (segment-field seg 'name))
+  (define start (segment-field seg 'start))
   (define size (segment-field seg 'size))
-  (define cursor 0)                 ; 已推进的内存偏移: 这里没有文件偏移
-  (for ([entry (in-list (segment-items seg))])
-    (define at (cadr entry))
-    (define it (caddr entry))
-    (check-offset! name at cursor it)
-    (cond
-      [(label-form? it) (void)]
-      [(reserve-form? it) (set! cursor (+ cursor (reserve-size it)))]
-      [else (error 'encode
-                   "hole 段 ~a 里出现了要写字节的 item(洞的内容不归本产物定义): ~e"
-                   name it)]))
-  (unless (= cursor size)
-    (error 'encode "段 ~a 的尺寸不一致: 产物说 ~a, 位置只推进了 ~a" name size cursor))
+  (define reached
+    (walk-segment
+     name start (segment-items seg)
+     (lambda (it _here)
+       (cond
+         [(label-form? it) 0]
+         [(reserve-form? it) (reserve-size it)]
+         [else
+          (error 'encode
+                 "hole 段 ~a 里出现了要写字节的 item(洞的内容不归本产物定义): ~e"
+                 name it)]))))
+  (unless (= reached size)
+    (error 'encode "段 ~a 的尺寸不一致: 产物说 ~a, 位置只推进了 ~a" name size reached))
   (list 'segment
         (list 'name name)
         (list 'kind 'hole)
@@ -204,37 +228,29 @@
   (define entries (segment-items seg))
 
   (define chunks '())                     ; 逆序的 byte list
-  (define cursor 0)
-  (define (emit! bs)
-    (set! chunks (cons bs chunks))
-    (set! cursor (+ cursor (length bs))))
-
-  (for ([entry (in-list entries)])
-    (define at (cadr entry))
-    (define it (caddr entry))
-    (define here (+ start at))
-    (check-offset! name at cursor it)
+  (define (item-bytes it here)
     (cond
-      [(label-form? it) (void)]
+      [(label-form? it) '()]
       ;; (pad n): layout 已经把"对齐请求"换算成"要补多少个字节"
-      [(pad-form? it)
-       (emit! (padding-bytes target kind (cadr it)))]
-      [(bytes-form? it) (emit! (cdr it))]
-      [(fill-form? it) (emit! (make-list (cadr it) (caddr it)))]
-      [(value-form? it) (emit! (value->bytes (value-width it) (value-payload it) symbols))]
+      [(pad-form? it) (padding-bytes target kind (cadr it))]
       ;; inline-data 是 code item, 但按 data item 落字节, 不交给 encode-code。
       [(inline-data-form? it)
-       (for ([x (in-list (inline-data-items it))])
-         (cond
-           [(value-form? x)
-            (emit! (value->bytes (value-width x) (value-payload x) symbols))]
-           [(bytes-form? x) (emit! (cdr x))]
-           [(fill-form? x) (emit! (make-list (cadr x) (caddr x)))]
-           [else (error 'encode "bad inline-data item: ~e" x)]))]
-      [else (encode-code target it here symbols emit!)]))
+       (append* (for/list ([x (in-list (inline-data-items it))])
+                  (data-item-bytes x symbols)))]
+      [(or (value-form? it) (bytes-form? it) (fill-form? it))
+       (data-item-bytes it symbols)]
+      [else (append* (encode-code-bytes target it here symbols))]))
 
-  (unless (= cursor size)
-    (error 'encode "段 ~a 的尺寸不一致: 产物说 ~a, 实际写了 ~a 字节" name size cursor))
+  (define reached
+    (walk-segment
+     name start entries
+     (lambda (it here)
+       (define bs (item-bytes it here))
+       (set! chunks (cons bs chunks))
+       (length bs))))
+
+  (unless (= reached size)
+    (error 'encode "段 ~a 的尺寸不一致: 产物说 ~a, 实际写了 ~a 字节" name size reached))
 
   ;; 最终产物的段和布局产物同一个形状家族, 只是把 items 换成 bytes;
   ;; kind 要留着 —— loader 靠它决定可执行还是可写。

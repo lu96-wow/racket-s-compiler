@@ -95,4 +95,43 @@
               '((offset (a f) 4096)
                 (offset (d table) 8192)))
 
+;; 同一位置多个 label: 每条链都要保留, 不能被拼成一条假链。
+(define alias-program
+  (flow-value
+   (run (list (cons 'program-items '((label main) (jalr x0 ra 0)))
+              (cons 'rich-data
+                    '((label d table) (label d alias) (b32 1)))
+              (cons 'layout-spec
+                    '((segments
+                       (segment (name c) (kind code) (start #x1000) (end #x1100) (align 4))
+                       (segment (name d) (kind data) (start #x2000) (end #x2100) (align 4)))
+                      (place c (main))
+                      (place d (d table) (d alias))))))
+   'program))
+
+(check-equal? (cdr (assoc 'rich-data (cdr (cadr alias-program))))
+              '((data (d table) (d alias) (value 4 1))))
+
+;; 没有 label head 的 code block 保留为匿名 function 块, 不丢 item 顺序。
+(define inline-program
+  (flow-value
+   (run (list (cons 'program-items
+                    '((label main)
+                      (jal x0 (after))
+                      (align 8)
+                      (inline-data (value 8 1))
+                      (label after)
+                      (jalr x0 ra 0)))
+              (cons 'rich-data '())
+              (cons 'layout-spec
+                    '((segments
+                       (segment (name c) (kind code) (start #x1000) (end #x1100) (align 4)))
+                      (place c (main) (after))))))
+   'program))
+
+(check-equal? (cdr (assoc 'functions (cdr (cadr inline-program))))
+              '((function ((main)) (body (jal x0 (after))))
+                (function () (body (align 8) (inline-data (value 8 1))))
+                (function ((after)) (body (jalr x0 ra 0)))))
+
 (finish-tests "program")

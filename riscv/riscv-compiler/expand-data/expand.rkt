@@ -78,7 +78,7 @@
 ;; ---------------------------------------------------------------------------
 
 ;; 整数: 值域检查, 原样返回
-(define (check-value w v)
+(define (check-integer-range w v)
   (unless (exact-integer? v)
     (error 'expand-data "value must be an exact integer: ~e" v))
   (define bits (* 8 w))
@@ -89,16 +89,16 @@
   v)
 
 ;; 一个值: 整数查值域, 地址表达式只查形状(求值是 layout / encode 的事)
-(define (check-value-shape w v)
+(define (check-value w v)
   (cond
-    [(exact-integer? v) (check-value w v)]
+    [(exact-integer? v) (check-integer-range w v)]
     [(address-expr? v) v]
     [else (error 'expand-data "value must be an integer or an address expression: ~e" v)]))
 
 ;; 一个值 -> 一条 (value 宽度 值)。宽度是数据, 不是名字: 下游不用认识 b16。
 ;; 值可以是整数或地址表达式（rich 和 core 同形，原样透传）。
 (define (value-item w v)
-  (list 'value w (check-value-shape w v)))
+  (list 'value w (check-value w v)))
 
 ;; (value 宽度 值) 也是核心形式: 透传(幂等)。形状谓词在 ../sexp.rkt。
 
@@ -122,7 +122,8 @@
 ;; ---------------------------------------------------------------------------
 
 ;; (bN-array 总数 v...) : 前 k 个用 v1..vk, 剩下的全用 vk
-(define (check-array w it)
+;; 返回规范化后的 (values 总数 初值列表)。
+(define (parse-array w it)
   (unless (>= (length it) 2)
     (error 'expand-data "array needs a size: ~e" it))
   (define size (cadr it))
@@ -138,8 +139,8 @@
        (error 'expand-data "array needs at least one init value: ~e" it))
      (when (> (length inits) size)
        (error 'expand-data "more init values than the array size: ~e" it))
-     (for ([v (in-list inits)]) (check-value-shape w v))])
-  it)
+     (for ([v (in-list inits)]) (check-value w v))])
+  (values size inits))
 
 ;; (bN-array 总数 v...): 前 k 个用 v1..vk, 剩下全用 vk
 ;;
@@ -147,9 +148,7 @@
 ;;   宽度 1        -> 任何值都是一个字节
 ;;   值全 0        -> 两种端序下都是全 0
 ;; 其余一个元素一条 (value 宽度 v)。地址数组也走这条路(每个元素一条)。
-(define (expand-array w it)
-  (define n (cadr it))
-  (define inits (cddr it))
+(define (expand-array w n inits)
   (cond
     [(zero? n) (list (cons 'bytes '()))]
     [else
@@ -179,7 +178,8 @@
     [(width-form? it) (list (value-item (width-of it) (cadr it)))]
     [(array-form? it)
      (define w (cdr (assq (car it) array-forms)))
-     (expand-array w (check-array w it))]
+     (define-values (n inits) (parse-array w it))
+     (expand-array w n inits)]
     [(and (form? it) (memq (car it) '(utf-string utf-stringz)))
      (expand-string it)]
     [else (error 'expand-data "unknown data form: ~e" it)]))
