@@ -22,12 +22,12 @@
          make-context
          context->target
          normalize-extensions
-         all-extensions
+         known-extensions
          extension-list->xlen)
 
 (struct context (extensions xlen) #:transparent)
 
-(define (all-extensions)
+(define (known-extensions)
   (instruction-info-extensions))
 
 (define (rv32-extension? e)
@@ -38,8 +38,8 @@
 
 (define (extensions-for-xlen xlen)
   (case xlen
-    [(rv32) (filter (lambda (e) (not (rv64-extension? e))) (all-extensions))]
-    [(rv64) (filter (lambda (e) (not (rv32-extension? e))) (all-extensions))]
+    [(rv32) (filter (lambda (e) (not (rv64-extension? e))) (known-extensions))]
+    [(rv64) (filter (lambda (e) (not (rv32-extension? e))) (known-extensions))]
     [else (error 'make-context "xlen must be 'rv32 or 'rv64, got ~e" xlen)]))
 
 (define (extension-list->xlen exts)

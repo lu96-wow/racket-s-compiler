@@ -89,6 +89,6 @@
      (printf "instruction: ~s\n" insn)
      (printf "reads: ~s\n" (effect-read-register-list effect))
      (printf "csr-reads: ~s\n" (effect-csr-read-list effect))
-     (printf "writes: ~s\n" (effect-register-list effect))
-     (printf "csr-writes: ~s\n" (effect-csr-list effect))
+     (printf "writes: ~s\n" (effect-write-register-list effect))
+     (printf "csr-writes: ~s\n" (effect-csr-write-list effect))
      (pretty-write (effect->sexp effect)))])

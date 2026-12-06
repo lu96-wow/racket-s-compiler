@@ -2,7 +2,7 @@
 ;;; tools/instruction-effects/tables.rkt
 ;;;
 ;;; 手写语义表：只放“操作数名/扩展/助记符 -> 角色”的事实。
-;;; 这里不做遍历、不产生 effect；遍历在 resolve/roles/writes 层。
+;;; 这里不做遍历、不产生 effect；遍历在 resolve/roles/lower 层。
 ;;;
 ;;; 改规则优先改这个文件。每张表都尽量小，并且只回答一个问题。
 
@@ -18,15 +18,15 @@
          read-write-tokens
          recognized-destination-token?
          recognized-source-token?
-         fli-immediate-rs1?
-         fp-source-gpr?
-         vector-source-fpr?
-         fixed-vector-source-group-size
-         no-write-names
-         implicit-no-gpr-names
+         fli-rs1-immediate?
+         fp-source-is-gpr?
+         vector-source-is-fpr?
+         vector-frm-read?
+         fixed-vector-read-group-size
+         unbound-form-names
          fp-extension?
          vector-extension?
-         fp-rd-gpr?
+         fp-gpr-destination?
          csr-always-names
          csr-rs1-nonzero-names
          csr-zimm-nonzero-names
@@ -34,7 +34,7 @@
          csr-fixed-table
          csr-vset-names
          csr-ssp-names
-         fixed-vector-group-size)
+         fixed-vector-write-group-size)
 
 ;; ---------------------------------------------------------------------------
 ;; 目的 token
@@ -78,20 +78,12 @@
 (define read-write-tokens '("rd_rs1_n0" "rd_rs1_p"))
 
 ;; ---------------------------------------------------------------------------
-;; 完全不写 GPR 的形态
+;; 表层操作数不按 instruction-info token 一一绑定的形态
 ;; ---------------------------------------------------------------------------
 
 ;; fence/fence.tso/fence.i 的 rd/rs1 是保留字段；c.nop 的 c_nzimm6 不是寄存器。
-(define no-write-names
+(define unbound-form-names
   '(fence fence.tso fence.i c.nop))
-
-;; 有寄存器语义，但不写 GPR 的指令。
-(define implicit-no-gpr-names
-  '(c.j c.jr j jr lpad
-    c.mop.N c.mop.1 c.mop.3 c.mop.5 c.mop.7
-    c.mop.9 c.mop.11 c.mop.13 c.mop.15
-    c.sspush.x1 c.sspopchk.x5
-    sspush.x1 sspush.x5 sspopchk.x1 sspopchk.x5))
 
 ;; ---------------------------------------------------------------------------
 ;; 寄存器类
@@ -116,7 +108,7 @@
       (string-prefix? (symbol->string e) "rv_zv")))
 
 ;; FP 扩展里仍然写 GPR 的 rd 指令。
-(define (fp-rd-gpr? name)
+(define (fp-gpr-destination? name)
   (define s (symbol->string name))
   (or (string-prefix? s "fclass.")
       (string-prefix? s "fcvt.w.")
@@ -139,11 +131,11 @@
 ;; ---------------------------------------------------------------------------
 
 ;; fli.* 的 rs1 是浮点常量表索引，不是寄存器。
-(define (fli-immediate-rs1? name)
+(define (fli-rs1-immediate? name)
   (string-prefix? (symbol->string name) "fli."))
 
 ;; FP 扩展里哪些 rs1/rs2 是 GPR。
-(define (fp-source-gpr? name token)
+(define (fp-source-is-gpr? name token)
   (define s (symbol->string name))
   (case token
     [("rs1")
@@ -158,13 +150,62 @@
     [else #f]))
 
 ;; 向量 FP 指令里 rs1 是 FPR（.vf / vfmv.s.f / vfmv.v.f / vfmerge.vfm）。
-(define (vector-source-fpr? name token)
+(define (vector-source-is-fpr? name token)
   (and (equal? token "rs1")
        (or (string-suffix? (symbol->string name) ".vf")
            (member name '(vfmv.s.f vfmv.v.f vfmerge.vfm)))))
 
+;; 向量 FP 指令里读取 frm CSR 的名单。
+;; 只列 LLVM 在 RISCVInstrInfoV.td / RISCVInstrInfoZvfbf.td 里
+;; 标了 Uses = [FRM, VL, VTYPE] 的指令。
+(define vector-frm-read-names
+  '(;; single-width add/sub
+    vfadd.vv vfadd.vf
+    vfsub.vv vfsub.vf
+    vfrsub.vf
+    ;; widening add/sub
+    vfwadd.vv vfwadd.vf vfwadd.wv vfwadd.wf
+    vfwsub.vv vfwsub.vf vfwsub.wv vfwsub.wf
+    ;; mul/div
+    vfmul.vv vfmul.vf
+    vfdiv.vv vfdiv.vf
+    vfrdiv.vf
+    vfwmul.vv vfwmul.vf
+    ;; single-width FMA
+    vfmacc.vv vfmacc.vf
+    vfnmacc.vv vfnmacc.vf
+    vfmsac.vv vfmsac.vf
+    vfnmsac.vv vfnmsac.vf
+    vfmadd.vv vfmadd.vf
+    vfnmadd.vv vfnmadd.vf
+    vfmsub.vv vfmsub.vf
+    vfnmsub.vv vfnmsub.vf
+    ;; widening FMA
+    vfwmacc.vv vfwmacc.vf
+    vfwnmacc.vv vfwnmacc.vf
+    vfwmsac.vv vfwmsac.vf
+    vfwnmsac.vv vfwnmsac.vf
+    ;; sqrt / reciprocal estimate
+    vfsqrt.v vfrec7.v
+    ;; conversions: only the dynamic-rounding variants
+    vfcvt.xu.f.v vfcvt.x.f.v
+    vfcvt.f.xu.v vfcvt.f.x.v
+    vfwcvt.xu.f.v vfwcvt.x.f.v
+    vfwcvt.f.xu.v vfwcvt.f.x.v vfwcvt.f.f.v
+    vfncvt.xu.f.w vfncvt.x.f.w
+    vfncvt.f.xu.w vfncvt.f.x.w vfncvt.f.f.w
+    vfncvtbf16.f.f.w
+    ;; reductions: ordered/unordered sums
+    vfredosum.vs vfredusum.vs
+    vfwredosum.vs vfwredusum.vs
+    ;; BF16 widening FMA
+    vfwmaccbf16.vv vfwmaccbf16.vf))
+
+(define (vector-frm-read? name)
+  (and (memq name vector-frm-read-names) #t))
+
 ;; 向量源的固定组大小；#f 表示用 LMUL。
-(define (fixed-vector-source-group-size name token)
+(define (fixed-vector-read-group-size name token)
   (define s (symbol->string name))
   (cond
     [(and (equal? token "vs3") (member name '(vsm.v vse1.v))) 1]
@@ -197,7 +238,9 @@
 (define csr-vset-names '(vsetvli vsetvl vsetivli))
 (define csr-ssp-names
   '(sspush.x1 sspush.x5 sspopchk.x1 sspopchk.x5
-    c.sspush.x1 c.sspopchk.x5))
+    c.sspush.x1 c.sspopchk.x5
+    ;; Zcmop aliases: c.mop.1 = c.sspush ra, c.mop.5 = c.sspopchk t0
+    c.mop.1 c.mop.5))
 
 ;; ---------------------------------------------------------------------------
 ;; 向量组大小
@@ -205,7 +248,7 @@
 
 ;; 整寄存器 load/store、vmvNr.v、mask load 的组大小由助记符固定。
 ;; 其他 vd 的组大小来自运行时 LMUL，由 #:lmul 参数给出。
-(define (fixed-vector-group-size name)
+(define (fixed-vector-write-group-size name)
   (define s (symbol->string name))
   (cond
     [(regexp-match #rx"^vl([1248])r" s) => (lambda (m) (string->number (cadr m)))]

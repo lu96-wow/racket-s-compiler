@@ -11,9 +11,7 @@
 ;;;
 ;;; 这样后面的层不需要重复判断“这是真指令、编译器伪形式，还是数据/label”。
 
-(require racket/list)
-
-(provide normalize-insn
+(provide insn->form
          form-kind
          form-name
          form-operands
@@ -26,13 +24,13 @@
   '(li la-pcrel la-pcrel-li-add
     branch-jal branch-auipc-jalr jump-auipc-jalr))
 
-;; 非指令 item：只占位置，不产生写集。
+;; 非指令 item：只占位置，不产生读写集。
 (define non-code-names
   '(label inline-data align pad))
 
-(define (normalize-insn insn)
+(define (insn->form insn)
   (unless (and (list? insn) (pair? insn) (symbol? (car insn)))
-    (error 'normalize-insn "expected an instruction s-expression, got ~e" insn))
+    (error 'insn->form "expected an instruction s-expression, got ~e" insn))
   (define name (car insn))
   (define operands (cdr insn))
   (cond

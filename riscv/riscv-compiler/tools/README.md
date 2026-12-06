@@ -2,6 +2,8 @@
 
 完整使用手册见 [`USAGE.md`](USAGE.md)。
 
+与 LLVM RISC-V 后端的对照见 [`LLVM-COMPARISON.md`](LLVM-COMPARISON.md)。
+
 这个目录回答一个问题：
 
 > 输入一条 native RISC-V s-expression 指令，返回它读取和修改的架构寄存器。
@@ -77,19 +79,19 @@ racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
 (instruction-read-registers insn ...)
 ;; -> 读集：gpr + fpr + 展开后的 vector
 
-(effect-register-list effect)        ; 写集
-(effect-csr-list effect)             ; CSR 写集
+(effect-write-register-list effect)  ; 写集
+(effect-csr-write-list effect)       ; CSR 写集
 (effect-read-register-list effect)   ; 读集
 (effect-csr-read-list effect)        ; CSR 读集
 (effect->sexp effect)                ; 给工具/调试看的结构化结果
 ```
 
-`vector-write` 现在同时用于读组和写组，`source` 有两种：
+`vector-group` 现在同时用于读组和写组，`source` 有两种：
 
 - `'fixed`：整寄存器 load/store、`vmvNr.v`、mask load，组大小由助记符决定；
 - `'lmul`：普通向量指令，组大小由 `#:lmul` 决定。
 
-读集和写集使用同一套 `vector-write` 结构，只是分别放在
+读集和写集使用同一套 `vector-group` 结构，只是分别放在
 `effect-vector-reads` / `effect-vector-writes`。
 
 ## 分层
@@ -100,7 +102,7 @@ racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
 s-exp
   -> form      (native | pseudo | non-code ...)        ; 形状分类
   -> resolved  (查 instruction-info + 绑定操作数)       ; 编码事实
-  -> roles     (def-gpr / def-fpr / def-vector / ...)  ; 语义角色
+  -> roles     (read-gpr / write-gpr / read-vector / write-vector / ...)  ; 语义角色
   -> effect    (展开寄存器对/向量组、CSR 条件、丢 x0)   ; 读集 + 写集
   -> output    (读写 x/f/v 列表、CSR 列表、可读 s-exp)
 ```
@@ -145,7 +147,7 @@ s-exp
 `instruction-effects/` 对所有 `rd*` / `vd` 目的操作数 token 已覆盖；
 `riscv-compiler-test/instruction-effects-test.rkt` 里有一个覆盖检查，
 新增 token 时测试会失败，提醒补规则。测试里还按层检查
-`normalize-insn -> resolve-form -> roles-of -> roles->effect` 的中间结果。
+`insn->form -> form->resolved -> resolved->roles -> roles->effect` 的中间结果。
 
 另外用一次性审计脚本对 110 个扩展、1232 条 `instruction-info`
 逐条用合成操作数跑过，0 报错。这个审计验证的是“每条 info 都能解析、
@@ -155,8 +157,13 @@ s-exp
 
 - **向量组大小**：普通向量指令的读组和写组大小来自运行时 `vtype` 的 LMUL。
   工具用 `#:lmul` 参数；默认 1。整寄存器指令和 mask load/store 不受它影响。
-- **读集**：`csr-reads` 只列显式 CSR 读、FP CSR 读、`rdcycle` 等；
-  `vadd.vv` 在 `vm=0` 时会读 `v0` mask。`mret` / `sret` 等特权状态读不建模。
+- **读集**：`csr-reads` 包含显式 CSR 读、FP 动态舍入的 `frm` 读、
+  `rdcycle` 等、shadow stack 的 `ssp`，以及非 `vset*` 向量指令的
+  `vl` / `vtype` 读。`vadd.vv` 在 `vm=0` 时会读 `v0` mask。
+  `mret` / `sret` 等特权状态读不建模。
+- **已知对照差异**：Zilsd RV32 的 `sd` 在当前 `riscv-opcodes` 元数据里缺失；
+  FP `fflags` 异常标志不建模。向量 FP 的 `FRM` 读已按精确 mnemonic 表对齐。
+  详见 [`LLVM-COMPARISON.md`](LLVM-COMPARISON.md)。
 - **CSR / 特权状态**：`csr-writes` 只列显式 CSR 指令、`vset*` 的
   `vl`/`vtype`、shadow stack 的 `ssp`。`mret`/`sret`/`dret`/`mnret`
   对 `mstatus`/`sstatus`/`hstatus`/`vsstatus`/`dcsr`/`mnstatus`
@@ -183,5 +190,5 @@ s-exp
 | `instruction-effects/tables.rkt` | 手写语义表 |
 | `instruction-effects/context.rkt` | 扩展选择：`'all` 或显式列表 + xlen |
 | `instruction-effects/registers.rkt` | x/f/v 名字规范化 |
-| `instruction-effects/types.rkt` | effect / vector-write / csr-write |
+| `instruction-effects/types.rkt` | effect / vector-group / csr-access |
 | `instruction-effects-cli.rkt` | 命令行包装 |

@@ -5,17 +5,20 @@
 ;;;
 ;;; 这一层只回答“这个操作数在语义上是什么角色”：
 ;;;
-;;;   (def-gpr x10)
-;;;   (def-fpr f0)
-;;;   (def-gpr-pair x10)
-;;;   (def-vector v4)
-;;;   (implicit-gpr x2)
-;;;   (csr-write mstatus 768)
-;;;   (csr-write-if-rs1-nonzero mstatus 768 x0)
-;;;   (csr-write-if-zimm-nonzero mstatus 768 1)
-;;;   (csr-write-fixed vl 3104)
+;;;   (write-gpr x10)
+;;;   (write-fpr f0)
+;;;   (write-gpr-pair x10)
+;;;   (write-vector v4)
+;;;   (implicit-write-gpr x2)
+;;;   (write-csr mstatus 768)
+;;;   (write-csr-if-rs1-nonzero mstatus 768 x0)
+;;;   (write-csr-if-zimm-nonzero mstatus 768 1)
+;;;   (write-csr-fixed vl 3104)
+;;;   (read-gpr x11)
+;;;   (read-vector "vs2" v2)
+;;;   (read-csr mstatus 768)
 ;;;
-;;; 它不展开寄存器对、不展开向量组、不丢 x0；这些在 writes 层做。
+;;; 它不展开寄存器对、不展开向量组、不丢 x0；这些在 lower 层做。
 
 (require racket/list
          racket/match
@@ -25,16 +28,9 @@
          "tables.rkt"
          "registers.rkt")
 
-(provide roles-of
-         roles-name
-         roles-list
-         token-roles
-         implicit-roles
-         csr-roles
-         pseudo-roles
-         token-read-roles
-         implicit-read-roles
-         csr-read-roles)
+(provide resolved->roles
+         roles-instruction-name
+         roles-items)
 
 ;; ---------------------------------------------------------------------------
 ;; 小工具
@@ -43,68 +39,70 @@
 (define (zero-immediate? v)
   (and (exact-integer? v) (zero? v)))
 
-(define (value-of tokens token)
+(define (token-value tokens token)
   (cond
     [(assoc token tokens) => cdr]
-    [else (error 'roles-of "missing operand ~a in ~s" token tokens)]))
+    [else (error 'resolved->roles "missing operand ~a in ~s" token tokens)]))
 
-(define (role-gpr v) (list 'def-gpr (need-gpr 'roles-of v)))
-(define (role-fpr v) (list 'def-fpr (need-fpr 'roles-of v)))
-(define (role-vector v) (list 'def-vector (need-vreg 'roles-of v)))
-(define (role-pair v) (list 'def-gpr-pair (need-gpr 'roles-of v)))
-(define (role-implicit-gpr x) (list 'implicit-gpr x))
-(define (role-gpr-read v) (list 'def-gpr-read (need-gpr 'roles-of v)))
-(define (role-fpr-read v) (list 'def-fpr-read (need-fpr 'roles-of v)))
-(define (role-pair-read v) (list 'def-gpr-pair-read (need-gpr 'roles-of v)))
-(define (role-vector-read token v) (list 'def-vector-read token (need-vreg 'roles-of v)))
-(define (role-implicit-gpr-read x) (list 'implicit-gpr-read x))
-(define role-mask-read '(mask-read))
+(define (write-gpr-role v) (list 'write-gpr (need-gpr 'resolved->roles v)))
+(define (write-fpr-role v) (list 'write-fpr (need-fpr 'resolved->roles v)))
+(define (write-vector-role v) (list 'write-vector (need-vreg 'resolved->roles v)))
+(define (write-gpr-pair-role v) (list 'write-gpr-pair (need-gpr 'resolved->roles v)))
+(define (implicit-write-gpr-role x) (list 'implicit-write-gpr x))
+(define (read-gpr-role v) (list 'read-gpr (need-gpr 'resolved->roles v)))
+(define (read-fpr-role v) (list 'read-fpr (need-fpr 'resolved->roles v)))
+(define (read-gpr-pair-role v) (list 'read-gpr-pair (need-gpr 'resolved->roles v)))
+(define (read-vector-role token v)
+  (list 'read-vector token (need-vreg 'resolved->roles v)))
+(define (implicit-read-gpr-role x) (list 'implicit-read-gpr x))
+(define read-mask-role '(read-mask))
 
 ;; ---------------------------------------------------------------------------
 ;; token -> role
 ;; ---------------------------------------------------------------------------
 
-(define (token->roles name ext token tokens)
+(define (destination-token->roles name ext xlen token tokens)
   (cond
     [(not (recognized-destination-token? token)) '()]
     [else
-     (define v (value-of tokens token))
+     (define v (token-value tokens token))
      (cond
        [(equal? token "vd")
-        (list (role-vector v))]
+        (list (write-vector-role v))]
 
        [(member token pair-tokens)
-        (list (role-pair v))]
+        (list (write-gpr-pair-role v))]
 
        [(equal? token "rd_p")
         (if (fp-extension? ext)
-            (list (role-fpr v))
-            (list (role-gpr v)))]
+            (list (write-fpr-role v))
+            (list (write-gpr-role v)))]
 
        [(equal? token "rd")
         (cond
-          [(eq? name 'amocas.q)
-           (list (role-pair v))]
+          [(or (eq? name 'amocas.q)
+               (and (eq? name 'amocas.d) (eq? xlen 'rv32)))
+           (list (write-gpr-pair-role v))]
           [(and (vector-extension? ext) (eq? name 'vfmv.f.s))
-           (list (role-fpr v))]
+           (list (write-fpr-role v))]
           [(fp-extension? ext)
-           (if (fp-rd-gpr? name)
-               (list (role-gpr v))
-               (list (role-fpr v)))]
+           (if (fp-gpr-destination? name)
+               (list (write-gpr-role v))
+               (list (write-fpr-role v)))]
           [(vector-extension? ext)
-           (list (role-gpr v))]
+           (list (write-gpr-role v))]
           [else
-           (list (role-gpr v))])]
+           (list (write-gpr-role v))])]
 
        [(member token single-gpr-tokens)
-        (list (role-gpr v))]
+        (list (write-gpr-role v))]
 
        [else '()])]))
 
-(define (token-roles name ext tokens)
+(define (destination-roles name ext xlen tokens)
   (append*
    (for/list ([token (in-list (map car tokens))])
-     (token->roles name ext token tokens))))
+     (destination-token->roles name ext xlen token tokens))))
 
 ;; ---------------------------------------------------------------------------
 ;; 隐式写
@@ -135,174 +133,178 @@
     (error who "Zcmp sreg operand must be x8..x15, got ~a" x))
   x)
 
-(define (implicit-roles name tokens)
-  (define (implicit xs) (map role-implicit-gpr xs))
+(define (implicit-write-roles name tokens)
+  (define (implicit-gprs xs) (map implicit-write-gpr-role xs))
   (case name
-    [(c.addi16sp) (implicit '(x2))]
-    [(c.jal c.jalr cm.jalt) (implicit '(x1))]
-    [(cm.push) (implicit '(x2))]
+    [(c.addi16sp) (implicit-gprs '(x2))]
+    [(c.jal c.jalr cm.jalt) (implicit-gprs '(x1))]
+    [(cm.push) (implicit-gprs '(x2))]
     [(cm.pop cm.popret)
-     (implicit (append (rlist-registers 'roles-of (value-of tokens "c_rlist"))
-                       '(x2)))]
+     (implicit-gprs
+      (append (rlist-registers 'resolved->roles (token-value tokens "c_rlist"))
+              '(x2)))]
     [(cm.popretz)
-     (implicit (append (rlist-registers 'roles-of (value-of tokens "c_rlist"))
-                       '(x2 x10)))]
+     (implicit-gprs
+      (append (rlist-registers 'resolved->roles (token-value tokens "c_rlist"))
+              '(x2 x10)))]
     [(cm.mvsa01)
-     (implicit (list (c-sreg-value 'roles-of (value-of tokens "c_sreg1"))
-                     (c-sreg-value 'roles-of (value-of tokens "c_sreg2"))))]
-    [(cm.mva01s) (implicit '(x10 x11))]
-    [else
-     (if (memq name implicit-no-gpr-names) '() '())]))
+     (implicit-gprs
+      (list (c-sreg-value 'resolved->roles (token-value tokens "c_sreg1"))
+            (c-sreg-value 'resolved->roles (token-value tokens "c_sreg2"))))]
+    [(cm.mva01s) (implicit-gprs '(x10 x11))]
+    [else '()]))
 
 ;; ---------------------------------------------------------------------------
 ;; token -> read role
 ;; ---------------------------------------------------------------------------
 
-(define (gpr-source-role name ext token v)
+(define (gpr-source-token->roles name ext xlen token v)
   (cond
     [(member token source-pair-tokens)
-     (list (role-pair-read v))]
+     (list (read-gpr-pair-role v))]
 
     [(member token read-write-tokens)
-     (list (role-gpr-read v))]
+     (list (read-gpr-role v))]
 
     [(equal? token "rs1_p")
-     (list (role-gpr-read v))]
+     (list (read-gpr-role v))]
 
     [(equal? token "rs2_p")
      (if (and (fp-extension? ext) (string-prefix? (symbol->string name) "c.f"))
-         (list (role-fpr-read v))
-         (list (role-gpr-read v)))]
+         (list (read-fpr-role v))
+         (list (read-gpr-role v)))]
 
     [(equal? token "c_rs2")
      (if (fp-extension? ext)
-         (list (role-fpr-read v))
-         (list (role-gpr-read v)))]
+         (list (read-fpr-role v))
+         (list (read-gpr-role v)))]
+
+    [(and (equal? token "rs2")
+          (or (eq? name 'amocas.q)
+              (and (eq? name 'amocas.d) (eq? xlen 'rv32))))
+     (list (read-gpr-pair-role v))]
 
     [(member token '("rs1_n0" "c_rs1_n0" "c_rs2_n0"))
-     (list (role-gpr-read v))]
+     (list (read-gpr-role v))]
 
     [(equal? token "rs1")
      (cond
        [(vector-extension? ext)
-        (if (vector-source-fpr? name token)
-            (list (role-fpr-read v))
-            (list (role-gpr-read v)))]
+        (if (vector-source-is-fpr? name token)
+            (list (read-fpr-role v))
+            (list (read-gpr-role v)))]
        [(fp-extension? ext)
-        (if (fp-source-gpr? name token)
-            (list (role-gpr-read v))
-            (list (role-fpr-read v)))]
-       [else (list (role-gpr-read v))])]
+        (if (fp-source-is-gpr? name token)
+            (list (read-gpr-role v))
+            (list (read-fpr-role v)))]
+       [else (list (read-gpr-role v))])]
 
     [(equal? token "rs2")
      (cond
-       [(vector-extension? ext) (list (role-gpr-read v))]
+       [(vector-extension? ext) (list (read-gpr-role v))]
        [(fp-extension? ext)
-        (if (fp-source-gpr? name token)
-            (list (role-gpr-read v))
-            (list (role-fpr-read v)))]
-       [else (list (role-gpr-read v))])]
+        (if (fp-source-is-gpr? name token)
+            (list (read-gpr-role v))
+            (list (read-fpr-role v)))]
+       [else (list (read-gpr-role v))])]
 
     [(equal? token "rs3")
      (if (fp-extension? ext)
-         (list (role-fpr-read v))
-         (list (role-gpr-read v)))]
+         (list (read-fpr-role v))
+         (list (read-gpr-role v)))]
 
     [else '()]))
 
-(define (token-read-roles name ext tokens)
-  (if (memq name no-write-names)
-      '()
-      (append*
-       (for/list ([token (in-list (map car tokens))])
-         (cond
-           [(equal? token "vm")
-            (if (zero-immediate? (value-of tokens token))
-                (list role-mask-read)
-                '())]
+(define (source-roles name ext xlen tokens)
+  (append*
+   (for/list ([token (in-list (map car tokens))])
+     (cond
+       [(equal? token "vm")
+        (if (zero-immediate? (token-value tokens token))
+            (list read-mask-role)
+            '())]
 
-           [(member token source-vector-tokens)
-            (list (role-vector-read token (value-of tokens token)))]
+       [(member token source-vector-tokens)
+        (list (read-vector-role token (token-value tokens token)))]
 
-           [(and (eq? name 'amocas.q) (equal? token "rs2"))
-            (list (role-pair-read (value-of tokens token)))]
+       [(and (equal? token "rs1") (fli-rs1-immediate? name))
+        '()]
 
-           [(and (equal? token "rs1") (fli-immediate-rs1? name))
-            '()]
+       [(or (member token source-gpr-tokens)
+            (member token source-pair-tokens)
+            (member token read-write-tokens))
+        (gpr-source-token->roles name ext xlen token (token-value tokens token))]
 
-           [(or (member token source-gpr-tokens)
-                (member token source-pair-tokens)
-                (member token read-write-tokens))
-            (gpr-source-role name ext token (value-of tokens token))]
-
-           [else '()])))))
+       [else '()]))))
 
 ;; ---------------------------------------------------------------------------
 ;; 隐式读
 ;; ---------------------------------------------------------------------------
 
 (define (implicit-read-roles name tokens)
-  (define (implicit xs) (map role-implicit-gpr-read xs))
+  (define (implicit-gprs xs) (map implicit-read-gpr-role xs))
   (case name
-    [(c.addi4spn c.addi16sp) (implicit '(x2))]
-    [(c.lwsp c.ldsp c.flwsp c.fldsp) (implicit '(x2))]
-    [(c.swsp c.sdsp c.fswsp c.fsdsp) (implicit '(x2))]
+    [(c.addi4spn c.addi16sp) (implicit-gprs '(x2))]
+    [(c.lwsp c.ldsp c.flwsp c.fldsp) (implicit-gprs '(x2))]
+    [(c.swsp c.sdsp c.fswsp c.fsdsp) (implicit-gprs '(x2))]
     [(cm.push)
-     (implicit (append (rlist-registers 'roles-of (value-of tokens "c_rlist"))
-                       '(x2)))]
-    [(cm.pop cm.popret cm.popretz) (implicit '(x2))]
-    [(cm.mvsa01) (implicit '(x10 x11))]
+     (implicit-gprs
+      (append (rlist-registers 'resolved->roles (token-value tokens "c_rlist"))
+              '(x2)))]
+    [(cm.pop cm.popret cm.popretz) (implicit-gprs '(x2))]
+    [(cm.mvsa01) (implicit-gprs '(x10 x11))]
     [(cm.mva01s)
-     (implicit (list (c-sreg-value 'roles-of (value-of tokens "c_sreg1"))
-                     (c-sreg-value 'roles-of (value-of tokens "c_sreg2"))))]
-    [(ret sspush.x1 c.sspush.x1 sspopchk.x1) (implicit '(x1))]
-    [(sspush.x5 sspopchk.x5 c.sspopchk.x5) (implicit '(x5))]
+     (implicit-gprs
+      (list (c-sreg-value 'resolved->roles (token-value tokens "c_sreg1"))
+            (c-sreg-value 'resolved->roles (token-value tokens "c_sreg2"))))]
+    [(ret sspush.x1 c.sspush.x1 sspopchk.x1 c.mop.1) (implicit-gprs '(x1))]
+    [(sspush.x5 sspopchk.x5 c.sspopchk.x5 c.mop.5) (implicit-gprs '(x5))]
     [else '()]))
 
 ;; ---------------------------------------------------------------------------
 ;; CSR 写
 ;; ---------------------------------------------------------------------------
 
-(define (csr-pair target v)
+(define (csr-name-and-number target v)
   (define n (csr-value target v))
   (cons (if (symbol? v) v n) n))
 
-(define (csr-role target v)
-  (define p (csr-pair target v))
-  (list 'csr-write (car p) (cdr p)))
+(define (write-csr-role target v)
+  (define p (csr-name-and-number target v))
+  (list 'write-csr (car p) (cdr p)))
 
-(define (csr-role-if-rs1 target csr rs1)
-  (define p (csr-pair target csr))
-  (list 'csr-write-if-rs1-nonzero (car p) (cdr p) rs1))
+(define (write-csr-if-rs1-nonzero-role target csr rs1)
+  (define p (csr-name-and-number target csr))
+  (list 'write-csr-if-rs1-nonzero (car p) (cdr p) rs1))
 
-(define (csr-role-if-zimm target csr zimm)
-  (define p (csr-pair target csr))
-  (list 'csr-write-if-zimm-nonzero (car p) (cdr p) zimm))
+(define (write-csr-if-zimm-nonzero-role target csr zimm)
+  (define p (csr-name-and-number target csr))
+  (list 'write-csr-if-zimm-nonzero (car p) (cdr p) zimm))
 
-(define (csr-role-fixed target name)
-  (list 'csr-write-fixed name (csr-value target name)))
+(define (write-csr-fixed-role target name)
+  (list 'write-csr-fixed name (csr-value target name)))
 
-(define (csr-roles target name tokens)
+(define (csr-write-roles target name tokens)
   (cond
     [(memq name csr-always-names)
-     (list (csr-role target (value-of tokens "csr")))]
+     (list (write-csr-role target (token-value tokens "csr")))]
     [(memq name csr-rs1-nonzero-names)
-     (list (csr-role-if-rs1 target
-                            (value-of tokens "csr")
-                            (value-of tokens "rs1")))]
+     (list (write-csr-if-rs1-nonzero-role target
+                            (token-value tokens "csr")
+                            (token-value tokens "rs1")))]
     [(memq name csr-zimm-nonzero-names)
-     (list (csr-role-if-zimm target
-                             (value-of tokens "csr")
-                             (value-of tokens "zimm5")))]
+     (list (write-csr-if-zimm-nonzero-role target
+                             (token-value tokens "csr")
+                             (token-value tokens "zimm5")))]
     [(memq name csr-zimm-always-names)
-     (list (csr-role target (value-of tokens "csr")))]
+     (list (write-csr-role target (token-value tokens "csr")))]
     [(hash-ref csr-fixed-table name #f) =>
-     (lambda (fixed) (list (csr-role-fixed target fixed)))]
+     (lambda (fixed) (list (write-csr-fixed-role target fixed)))]
     [(memq name csr-vset-names)
-     (list (csr-role-fixed target 'vl)
-           (csr-role-fixed target 'vtype))]
+     (list (write-csr-fixed-role target 'vl)
+           (write-csr-fixed-role target 'vtype))]
     [(memq name csr-ssp-names)
-     (list (csr-role-fixed target 'ssp))]
+     (list (write-csr-fixed-role target 'ssp))]
     ;; 故意不建模：
     ;;   mret / sret / dret / mnret 对 mstatus/sstatus/hstatus/vsstatus/
     ;;   dcsr/mnstatus 的隐式字段修改依赖当前特权模式、CSR 当前值、
@@ -314,91 +316,118 @@
 ;; CSR 读
 ;; ---------------------------------------------------------------------------
 
-(define (csr-read-role target v)
-  (define p (csr-pair target v))
-  (list 'csr-read (car p) (cdr p)))
+(define (read-csr-role target v)
+  (define p (csr-name-and-number target v))
+  (list 'read-csr (car p) (cdr p)))
 
-(define (csr-read-fixed-role target name)
-  (list 'csr-read-fixed name (csr-value target name)))
+(define (read-csr-fixed-role target name)
+  (list 'read-csr-fixed name (csr-value target name)))
+
+(define (vector-csr-read-roles target ext name)
+  ;; LLVM 对所有非 vset* 的向量指令都建模 Uses = [VL, VTYPE]。
+  (if (and (vector-extension? ext)
+           (not (memq name csr-vset-names)))
+      (append
+       (if (vector-frm-read? name)
+           (list (read-csr-fixed-role target 'frm))
+           '())
+       (list (read-csr-fixed-role target 'vl)
+             (read-csr-fixed-role target 'vtype)))
+      '()))
+
+(define (dynamic-rounding-mode? v)
+  (or (equal? v 7)
+      (eq? v 'dyn)
+      (and (string? v) (string=? v "dyn"))))
 
 (define (csr-read-roles target name tokens)
   (cond
+    [(and (assoc "rm" tokens)
+          (dynamic-rounding-mode? (cdr (assoc "rm" tokens))))
+     (list (read-csr-fixed-role target 'frm))]
     [(or (memq name csr-always-names)
          (memq name csr-rs1-nonzero-names)
          (memq name csr-zimm-nonzero-names)
          (memq name csr-zimm-always-names)
          (memq name '(csrr)))
-     (list (csr-read-role target (value-of tokens "csr")))]
+     (list (read-csr-role target (token-value tokens "csr")))]
 
     [(hash-ref csr-fixed-table name #f) =>
-     (lambda (fixed) (list (csr-read-fixed-role target fixed)))]
+     (lambda (fixed) (list (read-csr-fixed-role target fixed)))]
 
     [(memq name '(frcsr frrm frflags))
-     (list (csr-read-fixed-role target
+     (list (read-csr-fixed-role target
                                 (case name
                                   [(frcsr) 'fcsr]
                                   [(frrm) 'frm]
                                   [(frflags) 'fflags])))]
-    [(memq name '(rdcycle rdcycleh))
-     (list (csr-read-fixed-role target 'cycle))]
-    [(memq name '(rdtime rdtimeh))
-     (list (csr-read-fixed-role target 'time))]
-    [(memq name '(rdinstret rdinstreth))
-     (list (csr-read-fixed-role target 'instret))]
+    [(eq? name 'rdcycle)
+     (list (read-csr-fixed-role target 'cycle))]
+    [(eq? name 'rdcycleh)
+     (list (read-csr-fixed-role target 'cycleh))]
+    [(eq? name 'rdtime)
+     (list (read-csr-fixed-role target 'time))]
+    [(eq? name 'rdtimeh)
+     (list (read-csr-fixed-role target 'timeh))]
+    [(eq? name 'rdinstret)
+     (list (read-csr-fixed-role target 'instret))]
+    [(eq? name 'rdinstreth)
+     (list (read-csr-fixed-role target 'instreth))]
     [(or (memq name csr-ssp-names) (eq? name 'ssrdp))
-     (list (csr-read-fixed-role target 'ssp))]
+     (list (read-csr-fixed-role target 'ssp))]
     [else '()]))
 
 ;; ---------------------------------------------------------------------------
 ;; 编译器显式伪形式
 ;; ---------------------------------------------------------------------------
 
-(define (pseudo-roles name ops)
+(define (pseudo-write-roles name ops)
   (define (arity n)
     (unless (= (length ops) n)
-      (error 'roles-of "~a expects ~a operand(s), got ~a: ~e"
+      (error 'resolved->roles "~a expects ~a operand(s), got ~a: ~e"
              name n (length ops) ops)))
   (case name
     [(li la-pcrel)
      (arity 2)
-     (list (role-gpr (car ops)))]
+     (list (write-gpr-role (car ops)))]
     [(la-pcrel-li-add)
      (arity 3)
-     (list (role-gpr (car ops)) (role-gpr (cadr ops)))]
+     (list (write-gpr-role (car ops)) (write-gpr-role (cadr ops)))]
     [(branch-jal)
      (arity 4)
      '()]
     [(branch-auipc-jalr)
      (arity 5)
-     (list (role-gpr (car ops)))]
+     (list (write-gpr-role (car ops)))]
     [(jump-auipc-jalr)
      (arity 3)
-     (list (role-gpr (car ops)) (role-gpr (cadr ops)))]
-    [else (error 'roles-of "unknown pseudo form: ~a" name)]))
+     (list (write-gpr-role (car ops)) (write-gpr-role (cadr ops)))]
+    [else (error 'resolved->roles "unknown pseudo form: ~a" name)]))
 
 ;; ---------------------------------------------------------------------------
 ;; 入口
 ;; ---------------------------------------------------------------------------
 
-(define (roles-of ctx resolved)
+(define (resolved->roles ctx resolved)
   (match resolved
     [(list 'resolved (list 'native name) (list 'extension ext)
-           (list 'tokens tokens) (list 'no-write? #t))
+           (list 'tokens tokens) (list 'operands-bound? #f))
      (list 'roles name)]
     [(list 'resolved (list 'native name) (list 'extension ext)
-           (list 'tokens tokens) (list 'no-write? #f))
+           (list 'tokens tokens) (list 'operands-bound? #t))
      (list* 'roles name
-            (append (implicit-roles name tokens)
-                    (token-roles name ext tokens)
-                    (csr-roles (context->target ctx) name tokens)
+            (append (implicit-write-roles name tokens)
+                    (destination-roles name ext (context-xlen ctx) tokens)
+                    (csr-write-roles (context->target ctx) name tokens)
                     (implicit-read-roles name tokens)
-                    (token-read-roles name ext tokens)
-                    (csr-read-roles (context->target ctx) name tokens)))]
+                    (source-roles name ext (context-xlen ctx) tokens)
+                    (csr-read-roles (context->target ctx) name tokens)
+                    (vector-csr-read-roles (context->target ctx) ext name)))]
     [(list 'resolved (list 'pseudo name) (list 'operands ops))
-     (list* 'roles name (pseudo-roles name ops))]
+     (list* 'roles name (pseudo-write-roles name ops))]
     [(list 'resolved (list 'non-code name) (list 'operands ops))
      (list 'roles name)]
-    [else (error 'roles-of "bad resolved form: ~e" resolved)]))
+    [else (error 'resolved->roles "bad resolved form: ~e" resolved)]))
 
-(define (roles-name roles) (cadr roles))
-(define (roles-list roles) (cddr roles))
+(define (roles-instruction-name roles) (cadr roles))
+(define (roles-items roles) (cddr roles))

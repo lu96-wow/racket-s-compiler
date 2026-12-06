@@ -14,54 +14,56 @@
          "types.rkt"
          "registers.rkt")
 
-(provide effect-register-list
-         effect-csr-list
+(provide effect-write-register-list
+         effect-csr-write-list
          effect-read-register-list
          effect-csr-read-list
          effect->sexp)
 
-(define (effect-register-list e)
-  (unique
-   (append (effect-gpr-writes e)
-           (effect-fpr-writes e)
-           (append*
-            (for/list ([vw (in-list (effect-vector-writes e))])
-              (for/list ([i (in-range (vector-write-count vw))])
-                (vector-name (+ (vector-register-number (vector-write-base vw)) i))))))))
-
-(define (effect-csr-list e)
-  (unique (map csr-write-name (effect-csr-writes e))))
+(define (vector-groups->registers groups)
+  (append*
+   (for/list ([g (in-list groups)])
+     (for/list ([i (in-range (vector-group-count g))])
+       (vector-name (+ (vector-register-number (vector-group-base g)) i))))))
 
 (define (effect-read-register-list e)
   (unique
    (append (effect-gpr-reads e)
            (effect-fpr-reads e)
-           (append*
-            (for/list ([vw (in-list (effect-vector-reads e))])
-              (for/list ([i (in-range (vector-write-count vw))])
-                (vector-name (+ (vector-register-number (vector-write-base vw)) i))))))))
+           (vector-groups->registers (effect-vector-reads e)))))
+
+(define (effect-write-register-list e)
+  (unique
+   (append (effect-gpr-writes e)
+           (effect-fpr-writes e)
+           (vector-groups->registers (effect-vector-writes e)))))
 
 (define (effect-csr-read-list e)
-  (unique (map csr-write-name (effect-csr-reads e))))
+  (unique (map csr-access-name (effect-csr-reads e))))
+
+(define (effect-csr-write-list e)
+  (unique (map csr-access-name (effect-csr-writes e))))
+
+(define (vector-groups->sexp groups)
+  (for/list ([g (in-list groups)])
+    (list (vector-group-base g)
+          (vector-group-count g)
+          (vector-group-source g))))
+
+(define (csr-accesses->sexp accesses)
+  (for/list ([a (in-list accesses)])
+    (list (csr-access-name a) (csr-access-number a))))
 
 (define (effect->sexp e)
   `(effects
     (reads
       (gpr ,(effect-gpr-reads e))
       (fpr ,(effect-fpr-reads e))
-      (vector ,(for/list ([vw (in-list (effect-vector-reads e))])
-                 (list (vector-write-base vw)
-                       (vector-write-count vw)
-                       (vector-write-source vw))))
-      (csr ,(for/list ([cw (in-list (effect-csr-reads e))])
-              (list (csr-write-name cw) (csr-write-number cw)))))
+      (vector ,(vector-groups->sexp (effect-vector-reads e)))
+      (csr ,(csr-accesses->sexp (effect-csr-reads e))))
     (writes
       (gpr ,(effect-gpr-writes e))
       (fpr ,(effect-fpr-writes e))
-      (vector ,(for/list ([vw (in-list (effect-vector-writes e))])
-                 (list (vector-write-base vw)
-                       (vector-write-count vw)
-                       (vector-write-source vw))))
-      (csr ,(for/list ([cw (in-list (effect-csr-writes e))])
-              (list (csr-write-name cw) (csr-write-number cw)))))
+      (vector ,(vector-groups->sexp (effect-vector-writes e)))
+      (csr ,(csr-accesses->sexp (effect-csr-writes e))))
     (lmul ,(effect-lmul e))))

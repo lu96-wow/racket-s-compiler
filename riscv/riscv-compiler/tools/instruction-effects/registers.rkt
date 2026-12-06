@@ -8,19 +8,15 @@
          racket/string
          "../../../riscv-asm/base/register.rkt")
 
-(provide x-registers
-         register-number
+(provide register-number
          fpr-name
          vector-name
          vector-register-number
-         gpr-name
          need-gpr
          need-fpr
          need-vreg
          drop-zero
-         gpr-writes-from-values
          pair-gpr-registers
-         valid-lmuls
          check-lmul
          lmul-register-count)
 
@@ -81,9 +77,6 @@
 
 (define (drop-zero xs)
   (remove 'x0 xs))
-
-(define (gpr-writes-from-values . values)
-  (drop-zero (map (lambda (v) (need-gpr 'roles-of v)) values)))
 
 (define (pair-gpr-registers who base)
   (define n (register-number (need-gpr who base)))

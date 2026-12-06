@@ -9,22 +9,22 @@
                   instruction-effect
                   instruction-write-registers
                   instruction-read-registers
-                  effect-register-list
-                  effect-csr-list
+                  effect-write-register-list
+                  effect-csr-write-list
                   effect-read-register-list
                   effect-csr-read-list
                   recognized-destination-token?
                   recognized-source-token?
-                  normalize-insn
-                  resolve-form
-                  roles-of
+                  insn->form
+                  form->resolved
+                  resolved->roles
                   roles->effect
                   resolved-name
                   resolved-extension
                   resolved-tokens
-                  resolved-no-write?
-                  roles-name
-                  roles-list
+                  resolved-operands-bound?
+                  roles-instruction-name
+                  roles-items
                   make-context
                   context-xlen
                   context-extensions)
@@ -43,7 +43,7 @@
                                #:lmul lmul))
 
 (define (csrs xlen insn)
-  (effect-csr-list (instruction-effect insn
+  (effect-csr-write-list (instruction-effect insn
                                        #:extensions 'all
                                        #:xlen xlen)))
 
@@ -53,7 +53,7 @@
                               #:xlen xlen
                               #:lmul lmul))
 
-(define (csr-reads xlen insn)
+(define (read-csrs xlen insn)
   (effect-csr-read-list (instruction-effect insn
                                             #:extensions 'all
                                             #:xlen xlen)))
@@ -164,17 +164,42 @@
 (check-equal? (reads 'rv64 '(vfmv.f.s v2 f0)) '(v2))
 (check-equal? (reads 'rv64 '(vfmv.s.f f0 v4)) '(f0))
 
-(check-equal? (csr-reads 'rv64 '(csrrw a0 a1 mstatus)) '(mstatus))
-(check-equal? (csr-reads 'rv64 '(csrr a0 mstatus)) '(mstatus))
-(check-equal? (csr-reads 'rv64 '(csrw a1 mstatus)) '(mstatus))
-(check-equal? (csr-reads 'rv64 '(fscsr a0 a1)) '(fcsr))
-(check-equal? (csr-reads 'rv64 '(frrm a0)) '(frm))
-(check-equal? (csr-reads 'rv64 '(rdcycle a0)) '(cycle))
-(check-equal? (csr-reads 'rv64 '(ssrdp a0)) '(ssp))
+(check-equal? (read-csrs 'rv64 '(csrrw a0 a1 mstatus)) '(mstatus))
+(check-equal? (read-csrs 'rv64 '(csrr a0 mstatus)) '(mstatus))
+(check-equal? (read-csrs 'rv64 '(csrw a1 mstatus)) '(mstatus))
+(check-equal? (read-csrs 'rv64 '(fscsr a0 a1)) '(fcsr))
+(check-equal? (read-csrs 'rv64 '(frrm a0)) '(frm))
+(check-equal? (read-csrs 'rv64 '(rdcycle a0)) '(cycle))
+(check-equal? (read-csrs 'rv32 '(rdcycleh a0)) '(cycleh))
+(check-equal? (read-csrs 'rv32 '(rdtimeh a0)) '(timeh))
+(check-equal? (read-csrs 'rv64 '(ssrdp a0)) '(ssp))
 (check-equal? (reads 'rv64 '(sspush.x1)) '(x1))
+(check-equal? (reads 'rv64 '(c.mop.1)) '(x1))
+(check-equal? (reads 'rv64 '(c.mop.5)) '(x5))
+(check-equal? (read-csrs 'rv64 '(c.mop.1)) '(ssp))
+(check-equal? (csrs 'rv64 '(c.mop.5)) '(ssp))
 
 (check-equal? (reads 'rv64 '(amocas.q a0 a1 a2)) '(x11 x12 x13))
+(check-equal? (reads 'rv32 '(amocas.d a0 a1 a2)) '(x11 x12 x13))
 (check-equal? (reads 'rv32 '(c.sd a0 a2 0)) '(x10 x12 x13))
+
+(check-equal? (read-csrs 'rv64 '(fadd.s f0 f1 f2 rne)) '())
+(check-equal? (read-csrs 'rv64 '(fadd.s f0 f1 f2 dyn)) '(frm))
+(check-equal? (read-csrs 'rv64 '(vadd.vv 1 v2 v3 v4)) '(vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfadd.vv 1 v2 v3 v4)) '(frm vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfsqrt.v 1 v2 v3)) '(frm vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfmacc.vv 1 v2 v3 v4)) '(frm vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfcvt.x.f.v 1 v2 v3)) '(frm vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfncvtbf16.f.f.w 1 v2 v3)) '(frm vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfwmaccbf16.vv 1 v2 v3 v4)) '(frm vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfmin.vv 1 v2 v3 v4)) '(vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfsgnj.vv 1 v2 v3 v4)) '(vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfcvt.rtz.x.f.v 1 v2 v3)) '(vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfncvt.rod.f.f.w 1 v2 v3)) '(vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfwcvtbf16.f.f.v 1 v2 v3)) '(vl vtype))
+(check-equal? (read-csrs 'rv64 '(vfmerge.vfm v2 f0 v3)) '(vl vtype))
+(check-equal? (read-csrs 'rv64 '(vle8.v 0 1 a0 v4)) '(vl vtype))
+(check-equal? (read-csrs 'rv64 '(vsetvli 0 a1 a0)) '())
 
 ;; ---------------------------------------------------------------------------
 ;; 浮点: rd 可能是 GPR 也可能是 FPR
@@ -246,6 +271,7 @@
 (check-equal? (writes 'rv32 '(ld a0 a1 0)) '(x10 x11))
 (check-equal? (writes 'rv64 '(amocas.q a0 a1 a2)) '(x10 x11))
 (check-equal? (writes 'rv64 '(amocas.d a0 a1 a2)) '(x10))
+(check-equal? (writes 'rv32 '(amocas.d a0 a1 a2)) '(x10 x11))
 
 (check-equal? (writes 'rv64 '(lb.aq a0 a1)) '(x10))
 (check-equal? (writes 'rv64 '(sb.rl a0 a1)) '())
@@ -307,50 +333,52 @@
 ;; 分层: form -> resolve -> roles -> effect
 ;; ---------------------------------------------------------------------------
 
-(check-equal? (normalize-insn '(add a0 a1 a2)) '(native add (a0 a1 a2)))
-(check-equal? (normalize-insn '(li a0 42)) '(pseudo li (a0 42)))
-(check-equal? (normalize-insn '(label main)) '(non-code label (main)))
+(check-equal? (insn->form '(add a0 a1 a2)) '(native add (a0 a1 a2)))
+(check-equal? (insn->form '(li a0 42)) '(pseudo li (a0 42)))
+(check-equal? (insn->form '(label main)) '(non-code label (main)))
 
 (define resolved-add
-  (resolve-form ctx64 (normalize-insn '(add a0 a1 a2))))
+  (form->resolved ctx64 (insn->form '(add a0 a1 a2))))
 (check-equal? (resolved-name resolved-add) 'add)
 (check-equal? (resolved-extension resolved-add) 'rv_i)
 (check-equal? (resolved-tokens resolved-add)
               '(("rd" . a0) ("rs1" . a1) ("rs2" . a2)))
-(check-false (resolved-no-write? resolved-add))
+(check-true (resolved-operands-bound? resolved-add))
 
-(define roles-add (roles-of ctx64 resolved-add))
-(check-equal? (roles-name roles-add) 'add)
-(check-equal? (roles-list roles-add)
-              '((def-gpr x10)
-                (def-gpr-read x11)
-                (def-gpr-read x12)))
+(define roles-add (resolved->roles ctx64 resolved-add))
+(check-equal? (roles-instruction-name roles-add) 'add)
+(check-equal? (roles-items roles-add)
+              '((write-gpr x10)
+                (read-gpr x11)
+                (read-gpr x12)))
 
-(check-equal? (effect-register-list (roles->effect roles-add 1)) '(x10))
+(check-equal? (effect-write-register-list (roles->effect roles-add 1)) '(x10))
 
 (define resolved-fence
-  (resolve-form ctx64 (normalize-insn '(fence rw rw))))
-(check-true (resolved-no-write? resolved-fence))
-(check-equal? (roles-list (roles-of ctx64 resolved-fence)) '())
+  (form->resolved ctx64 (insn->form '(fence rw rw))))
+(check-false (resolved-operands-bound? resolved-fence))
+(check-equal? (roles-items (resolved->roles ctx64 resolved-fence)) '())
 
 (define resolved-csr
-  (resolve-form ctx64 (normalize-insn '(csrrs a0 x0 mstatus))))
-(check-equal? (roles-list (roles-of ctx64 resolved-csr))
-              '((def-gpr x10)
-                (csr-write-if-rs1-nonzero mstatus 768 x0)
-                (def-gpr-read x0)
-                (csr-read mstatus 768)))
-(check-equal? (effect-csr-list (roles->effect (roles-of ctx64 resolved-csr) 1))
+  (form->resolved ctx64 (insn->form '(csrrs a0 x0 mstatus))))
+(check-equal? (roles-items (resolved->roles ctx64 resolved-csr))
+              '((write-gpr x10)
+                (write-csr-if-rs1-nonzero mstatus 768 x0)
+                (read-gpr x0)
+                (read-csr mstatus 768)))
+(check-equal? (effect-csr-write-list (roles->effect (resolved->roles ctx64 resolved-csr) 1))
               '())
 
 (define resolved-vec
-  (resolve-form ctx64 (normalize-insn '(vadd.vv 1 v2 v3 v4))))
-(check-equal? (roles-list (roles-of ctx64 resolved-vec))
-              '((def-vector v4)
-                (def-vector-read "vs2" v2)
-                (def-vector-read "vs1" v3)))
-(check-equal? (effect-register-list
-               (roles->effect (roles-of ctx64 resolved-vec) 4))
+  (form->resolved ctx64 (insn->form '(vadd.vv 1 v2 v3 v4))))
+(check-equal? (roles-items (resolved->roles ctx64 resolved-vec))
+              '((write-vector v4)
+                (read-vector "vs2" v2)
+                (read-vector "vs1" v3)
+                (read-csr-fixed vl 3104)
+                (read-csr-fixed vtype 3105)))
+(check-equal? (effect-write-register-list
+               (roles->effect (resolved->roles ctx64 resolved-vec) 4))
               '(v4 v5 v6 v7))
 
 ;; ---------------------------------------------------------------------------

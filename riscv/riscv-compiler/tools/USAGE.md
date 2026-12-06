@@ -153,12 +153,12 @@ CLI 选项：
 (effect-gpr-reads e)      ; '(x11)
 (effect-fpr-reads e)      ; '()
 (effect-vector-reads e)   ; '()
-(effect-csr-reads e)      ; (list (csr-write 'mstatus 768))
+(effect-csr-read-list e)      ; (list (csr-access 'mstatus 768))
 
 (effect-gpr-writes e)     ; '(x10)
 (effect-fpr-writes e)     ; '()
 (effect-vector-writes e)  ; '()
-(effect-csr-writes e)     ; (list (csr-write 'mstatus 768))
+(effect-csr-writes e)     ; (list (csr-access 'mstatus 768))
 (effect-lmul e)           ; 1
 ```
 
@@ -420,14 +420,27 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
 - `fcvt.w.s` 读 `f1`，写 `x10`；
 - `fcvt.s.w` 读 `x10`，写 `f0`；
 - `vadd.vv vm=0` 额外读 `v0` mask；
+- 普通向量指令的 `csr-reads` 包含 `vl` / `vtype`；`vset*` 只写不读；
+- 向量 FP 的 `frm` 读按精确 mnemonic 表加入，例如 `vfadd.vv` 读 `frm`，
+  `vfmin.vv` / `vfsgnj.vv` / `vfcvt.rtz.*` 不读；
 - `vse8.v` 读地址 GPR 和 `vs3` 向量源；
 - `cm.push` 读 `c_rlist` 里的寄存器 + `sp`，写 `sp`；
 - `cm.pop*` 读 `sp`，写 `c_rlist` + `sp`；
 - `cm.mvsa01` 读 `a0/a1`，写两个 sreg；
-- `cm.mva01s` 读两个 sreg，写 `a0/a1`。
+- `cm.mva01s` 读两个 sreg，写 `a0/a1`；
+- `c.mop.1` / `c.mop.5` 按 LLVM alias 处理成 `c.sspush ra` / `c.sspopchk t0`；
+- `amocas.d` 在 RV32 读写寄存器对，在 RV64 读写单个 GPR。
 
-`csr-reads` 只列显式 CSR 读、FP CSR 读、`rdcycle` / `rdtime` / `rdinstret`
-和 shadow stack 的 `ssp` 读。`mret` / `sret` 等特权状态读不建模。
+`csr-reads` 包含：
+
+- 显式 CSR 读（`csrrw` / `csrr` / `frrm` / `rdcycle` 等）；
+- FP 动态舍入：`rm = dyn` 或 `rm = 7` 时读 `frm`；
+- 非 `vset*` 向量指令读 `vl` / `vtype`（与 LLVM `Uses = [VL, VTYPE]` 对齐）；
+- 一部分向量 FP 指令额外读 `frm`，由 `tables.rkt` 的
+  `vector-frm-read-names` 精确列出；
+- shadow stack 的 `ssp` 读写。
+
+`mret` / `sret` 等特权状态读不建模。
 
 ### 4.3 `instruction-effect`
 
@@ -442,21 +455,21 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
 
 ```racket
 (struct effect
-  (gpr-writes     ; (listof symbol) x1..x31
-   fpr-writes     ; (listof symbol) f0..f31
-   vector-writes  ; (listof vector-write)
-   csr-writes     ; (listof csr-write)
-   lmul
-   gpr-reads      ; (listof symbol) x1..x31
+  (gpr-reads      ; (listof symbol) x1..x31
    fpr-reads      ; (listof symbol) f0..f31
-   vector-reads   ; (listof vector-write)
-   csr-reads))    ; (listof csr-write)
+   vector-reads   ; (listof vector-group)
+   csr-reads      ; (listof csr-access)
+   gpr-writes     ; (listof symbol) x1..x31
+   fpr-writes     ; (listof symbol) f0..f31
+   vector-writes  ; (listof vector-group)
+   csr-writes     ; (listof csr-access)
+   lmul))
 ```
 
-### 4.4 `vector-write`
+### 4.4 `vector-group`
 
 ```racket
-(struct vector-write (base count source))
+(struct vector-group (base count source))
 ```
 
 - `base`：`v0`..`v31`
@@ -465,17 +478,17 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
   - `'fixed`：组大小由助记符决定，例如 `vl2re8.v`、`vmv8r.v`、`vlm.v`、`vsm.v`
   - `'lmul`：组大小由 `#:lmul` 决定
 
-### 4.5 `csr-write`
+### 4.5 `csr-access`
 
 ```racket
-(struct csr-write (name number))
+(struct csr-access (name number))
 ```
 
 例如：
 
 ```racket
-(csr-write 'mstatus 768)
-(csr-write 'vl 3104)
+(csr-access 'mstatus 768)
+(csr-access 'vl 3104)
 ```
 
 ### 4.6 `effect->sexp`
@@ -612,7 +625,7 @@ unknown instruction: ...
 s-exp
   -> form      (native | pseudo | non-code ...)
   -> resolved  (instruction-info + bound operands)
-  -> roles     (def-gpr / def-fpr / def-vector / ... 读角色 + 写角色)
+  -> roles     (write-gpr / write-fpr / write-vector / ... 读角色 + 写角色)
   -> effect    (expand pair/vector, CSR condition, drop x0; 读 + 写)
   -> output    (read/write register list / CSR list / s-exp)
 ```
@@ -621,7 +634,7 @@ s-exp
 | --- | --- | --- |
 | form | `instruction-effects/form.rkt` | 真指令 / 编译器伪形式 / label-data |
 | resolve | `instruction-effects/resolve.rkt` | 查 `instruction-info`，绑定操作数 |
-| roles | `instruction-effects/roles.rkt` | 操作数角色、隐式写、CSR 条件 |
+| roles | `instruction-effects/roles.rkt` | 操作数角色、隐式读写、CSR 读写条件 |
 | lower | `instruction-effects/lower.rkt` | 读/写角色 -> 寄存器对、向量组、CSR 条件、`x0` |
 | output | `instruction-effects/output.rkt` | 对外列表 / s-exp |
 | tables | `instruction-effects/tables.rkt` | 手写语义表 |
@@ -630,19 +643,19 @@ s-exp
 调试时可以直接看中间层：
 
 ```racket
-(normalize-insn '(add a0 a1 a2))
+(insn->form '(add a0 a1 a2))
 ;; => (native add (a0 a1 a2))
 
 (define ctx (make-context #:extensions 'all #:xlen 'rv64))
 
-(resolve-form ctx (normalize-insn '(add a0 a1 a2)))
+(form->resolved ctx (insn->form '(add a0 a1 a2)))
 ;; => (resolved (native add) (extension rv_i)
 ;;     (tokens (("rd" . a0) ("rs1" . a1) ("rs2" . a2)))
-;;     (no-write? #f))
+;;     (operands-bound? #t))
 
-(roles-of ctx
-          (resolve-form ctx (normalize-insn '(add a0 a1 a2))))
-;; => (roles add (def-gpr x10))
+(resolved->roles ctx
+          (form->resolved ctx (insn->form '(add a0 a1 a2))))
+;; => (roles add (write-gpr x10) (read-gpr x11) (read-gpr x12))
 ```
 
 ---
@@ -655,23 +668,23 @@ s-exp
 
 1. 在 `tables.rkt` 的 `source-gpr-tokens` / `source-pair-tokens` /
    `source-vector-tokens` 里加 token；
-2. 在 `roles.rkt` 的 `gpr-source-role` / `token-read-roles` 里补类别；
+2. 在 `roles.rkt` 的 `gpr-source-token->roles` / `source-roles` 里补类别；
 3. 跑测试。
 
 ### 8.2 新增目的操作数 token
 
 1. 在 `tables.rkt` 的 `destination-tokens` 里加 token；
-2. 在 `roles.rkt` 的 `token->roles` 里给它分类；
+2. 在 `roles.rkt` 的 `destination-token->roles` 里给它分类；
 3. 跑测试。覆盖检查会因为新 token 失败，直到补完。
 
 ### 8.3 新增 FP 扩展里写 GPR / FP 源 GPR 的指令
 
-在 `tables.rkt` 的 `fp-rd-gpr?` 加写规则；
-FP 源寄存器是 GPR 还是 FPR 的例外加到 `fp-source-gpr?`。
+在 `tables.rkt` 的 `fp-gpr-destination?` 加写规则；
+FP 源寄存器是 GPR 还是 FPR 的例外加到 `fp-source-is-gpr?`。
 
 ### 8.4 新增隐式读/写
 
-在 `roles.rkt` 的 `implicit-roles` / `implicit-read-roles` 里加 `case` 分支。
+在 `roles.rkt` 的 `implicit-write-roles` / `implicit-read-roles` 里加 `case` 分支。
 如果是 `c_rlist`/`c_sreg` 这类编码字段，复用 `rlist-registers` / `c-sreg-value`。
 
 ### 8.5 新增 CSR 读写规则
@@ -688,12 +701,12 @@ FP 源寄存器是 GPR 还是 FPR 的例外加到 `fp-source-gpr?`。
 
 ### 8.6 新增固定向量组
 
-在 `tables.rkt` 的 `fixed-vector-group-size` 里加模式或名字。
+在 `tables.rkt` 的 `fixed-vector-write-group-size` 里加模式或名字。
 
 ### 8.7 新增编译器伪形式
 
 - `form.rkt` 的 `pseudo-names` 加名字；
-- `roles.rkt` 的 `pseudo-roles` 加角色。
+- `roles.rkt` 的 `pseudo-write-roles` 加角色。
 
 ---
 
@@ -729,6 +742,7 @@ FP 源寄存器是 GPR 还是 FPR 的例外加到 `fp-source-gpr?`。
 - `x0` 写入被丢弃；
 - CSR 读写和 GPR/FPR/vector 读写分开返回；
 - 普通向量指令的读组和写组都需要调用方提供 `#:lmul`；
+- Zilsd RV32 的 `sd` 在当前 `riscv-opcodes` 元数据里缺失，因此工具暂时无法返回它的读写集；
 - `riscv-compiler` 目前还不能编码 FPR/vector 表面语法；本工具只按 `instruction-info` 回答读写集。
 
 ---
@@ -769,6 +783,7 @@ racket run.rkt
 | `tools/instruction-effects/tables.rkt` | 手写语义表 |
 | `tools/instruction-effects/context.rkt` | 扩展选择：`'all` 或显式列表 + xlen |
 | `tools/instruction-effects/registers.rkt` | x/f/v 名字规范化 |
-| `tools/instruction-effects/types.rkt` | effect / vector-write / csr-write |
+| `tools/instruction-effects/types.rkt` | effect / vector-group / csr-access |
 | `tools/instruction-effects-cli.rkt` | 命令行包装 |
+| `tools/LLVM-COMPARISON.md` | 与 LLVM RISC-V 后端的对照记录 |
 | `riscv-compiler-test/instruction-effects-test.rkt` | 回归测试 |
