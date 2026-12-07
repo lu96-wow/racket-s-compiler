@@ -47,6 +47,27 @@ racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
 规范寄存器名是 `xN/fN/vN`。`zero/ra/sp/a0`、`ft0/fa0` 等 ABI 名只是输入兼容别名，
 入口会统一转换；内部角色、隐式写和所有输出都只使用 `xN/fN/vN`。
 
+除此之外的任何符号（前端优化里的虚拟寄存器 `my-vreg`、`%r1` 等）不会被拒绝：
+它按“不透明寄存器身份”原样进、原样出，所以可以直接用前端自己的命名问读写集。
+
+```racket
+(instruction-write-registers '(add myout mya myb))
+;; => '(myout)
+
+(instruction-read-registers '(add myout mya myb))
+;; => '(mya myb)
+```
+
+不透明名字的规则是“推不出来就不猜”：
+
+- `x0` 只在物理名 `x0/zero` 上从读写集删除；虚拟名永远保留；
+- 寄存器对（`amocas.q` 等）只回答基名，不会编造第二个名字；
+- 向量组（LMUL > 1、`vlNr` 等）只回答基名，不做 `vN..vN+count-1` 展开；
+- 隐式寄存器（`c.jal -> x1`、`cm.pop` 的 `c_rlist` 等）仍然是物理名；
+- CSR 仍然只认名字或编号，不属于寄存器命名空间。
+
+要区分两类名字时用 `physical-register?` / `opaque-register?`。
+
 ## 扩展选择
 
 工具只接受两种形式：
@@ -189,6 +210,6 @@ s-exp
 | `instruction-effects/output.rkt` | 第 4 层：effect -> 对外表示 |
 | `instruction-effects/tables.rkt` | 手写语义表 |
 | `instruction-effects/context.rkt` | 扩展选择：`'all` 或显式列表 + xlen |
-| `instruction-effects/registers.rkt` | x/f/v 名字规范化 |
+| `instruction-effects/registers.rkt` | x/f/v 名字规范化；其它名字原样透传 |
 | `instruction-effects/types.rkt` | effect / vector-group / csr-access |
 | `instruction-effects-cli.rkt` | 命令行包装 |

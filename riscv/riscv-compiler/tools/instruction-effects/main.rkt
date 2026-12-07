@@ -26,6 +26,8 @@
          instruction-effect
          instruction-write-registers
          instruction-read-registers
+         physical-register?
+         opaque-register?
          effect-write-register-list
          effect-csr-write-list
          effect-read-register-list

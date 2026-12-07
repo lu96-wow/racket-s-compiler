@@ -128,10 +128,14 @@
 
 (define (c-sreg-value who v)
   (define x (need-gpr who v))
-  (define n (register-number x))
-  (unless (<= 8 n 15)
-    (error who "Zcmp sreg operand must be x8..x15, got ~a" x))
-  x)
+  (cond
+    ;; 不透明身份不校验编码范围；物理名才限 x8..x15。
+    [(not (physical-gpr? x)) x]
+    [else
+     (define n (register-number x))
+     (unless (<= 8 n 15)
+       (error who "Zcmp sreg operand must be x8..x15, got ~a" x))
+     x]))
 
 (define (implicit-write-roles name tokens)
   (define (implicit-gprs xs) (map implicit-write-gpr-role xs))

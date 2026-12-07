@@ -9,6 +9,7 @@
 ;;;   - CSR 条件 -> 是否真的读写
 ;;;   - x0 -> 从读写集删除
 ;;;
+;;; 物理名才展开；不透明身份（虚拟寄存器）原样保留，不猜第二个寄存器。
 ;;; 它不判断 FP/GPR/vector 类别，也不查 instruction-info。
 
 (require racket/list
@@ -26,10 +27,15 @@
 
 (define (make-vector-group who base count source)
   (define b (need-vreg who base))
-  (define bn (vector-register-number b))
-  (when (> (+ bn count) 32)
-    (error who "vector group ~a+~a runs past v31" b count))
-  (vector-group b count source))
+  (cond
+    ;; 不透明身份无法推出组内成员，保留 count 供调试，输出时只回答基名。
+    [(not (physical-vreg? b))
+     (vector-group b count source)]
+    [else
+     (define bn (vector-register-number b))
+     (when (> (+ bn count) 32)
+       (error who "vector group ~a+~a runs past v31" b count))
+     (vector-group b count source)]))
 
 (define (vector-write-group who name base lmul)
   (define fixed (fixed-vector-write-group-size name))

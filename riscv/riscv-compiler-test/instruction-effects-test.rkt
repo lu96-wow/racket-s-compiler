@@ -9,6 +9,8 @@
                   instruction-effect
                   instruction-write-registers
                   instruction-read-registers
+                  physical-register?
+                  opaque-register?
                   effect-write-register-list
                   effect-csr-write-list
                   effect-read-register-list
@@ -86,6 +88,46 @@
 (check-equal? (writes 'rv64 '(c.j 8)) '())
 (check-equal? (writes 'rv64 '(c.lwsp a0 8)) '(x10))
 (check-equal? (writes 'rv32 '(c.jal 8)) '(x1))
+
+;; ---------------------------------------------------------------------------
+;; 任意命名：不认识的符号按“不透明身份”原样透传
+;; ---------------------------------------------------------------------------
+
+(check-equal? (writes 'rv64 '(add myout mya myb)) '(myout))
+(check-equal? (reads 'rv64 '(add myout mya myb)) '(mya myb))
+(check-equal? (writes 'rv64 '(lw mytmp mybase 8)) '(mytmp))
+(check-equal? (reads 'rv64 '(lw mytmp mybase 8)) '(mybase))
+
+;; 物理名照常规范化，可以和虚拟名混用
+(check-equal? (writes 'rv64 '(add myout a0 x11)) '(myout))
+(check-equal? (reads 'rv64 '(add myout a0 x11)) '(x10 x11))
+
+;; x0 仍然从读写集里删除；虚拟名不删
+(check-equal? (writes 'rv64 '(add x0 mya myb)) '())
+(check-equal? (reads 'rv64 '(add myout zero myb)) '(myb))
+
+;; 伪形式 / CSR 走同一套
+(check-equal? (writes 'rv64 '(li myreg 42)) '(myreg))
+(check-equal? (writes 'rv64 '(csrrw myreg myrs mstatus)) '(myreg))
+(check-equal? (reads 'rv64 '(csrrw myreg myrs mstatus)) '(myrs))
+
+;; 隐式读写仍然是物理名
+(check-equal? (writes 'rv64 '(c.jalr myt)) '(x1))
+(check-equal? (writes 'rv64 '(c.addi16sp 16)) '(x2))
+
+;; 寄存器对 / 向量组推不出组内其它寄存器，只回答基名
+(check-equal? (writes 'rv64 '(amocas.q my0 my1 my2)) '(my0))
+(check-equal? (reads 'rv64 '(amocas.q my0 my1 my2)) '(my1 my2))
+(check-equal? (writes 'rv64 '(vadd.vv 1 myvs2 myvs1 myvd) 4) '(myvd))
+(check-equal? (reads 'rv64 '(vadd.vv 1 myvs2 myvs1 myvd) 4) '(myvs2 myvs1))
+(check-equal? (writes 'rv64 '(vl4re8.v myptr myvd)) '(myvd))
+(check-equal? (reads 'rv64 '(vl4re8.v myptr myvd)) '(myptr))
+
+;; 分类谓词
+(check-false (physical-register? 'myreg))
+(check-true (opaque-register? 'myreg))
+(check-true (physical-register? 'a0))
+(check-false (opaque-register? 'a0))
 
 ;; ---------------------------------------------------------------------------
 ;; 输出只使用 raw 名 xN/fN/vN，不吐 ABI 别名

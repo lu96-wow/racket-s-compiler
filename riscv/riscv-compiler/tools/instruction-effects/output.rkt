@@ -23,8 +23,13 @@
 (define (vector-groups->registers groups)
   (append*
    (for/list ([g (in-list groups)])
-     (for/list ([i (in-range (vector-group-count g))])
-       (vector-name (+ (vector-register-number (vector-group-base g)) i))))))
+     (define base (vector-group-base g))
+     (cond
+       ;; 物理名展开成 vN .. vN+count-1；不透明身份只回答基名。
+       [(not (physical-vreg? base)) (list base)]
+       [else
+        (for/list ([i (in-range (vector-group-count g))])
+          (vector-name (+ (vector-register-number base) i)))]))))
 
 (define (effect-read-register-list e)
   (unique

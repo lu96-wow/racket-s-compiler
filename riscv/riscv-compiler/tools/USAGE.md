@@ -226,6 +226,23 @@ ft0..ft11 fs0..fs11 fa0..fa7
 - `x0` 写入和读取都会从读写集里删除；
 - CSR 名字/编号是独立命名空间，不和 GPR/FPR/vector 混用。
 
+除以上名字外，任何符号都不报错，而是当成“不透明寄存器身份”原样输入、原样输出。
+这样前端优化可以直接用自己的命名（虚拟寄存器）来问读写集：
+
+```racket
+(instruction-write-registers '(add myout mya myb))   ; => (myout)
+(instruction-read-registers  '(add myout mya myb))   ; => (mya myb)
+```
+
+不透明名字的边界（推不出来就不猜）：
+
+- `x0` 只在物理名 `x0/zero` 上删除；虚拟名保留；
+- 寄存器对（`amocas.q`、`rd_rs1_p` 等）只回答基名；
+- 向量组（LMUL > 1、`vlNr.*`、`vmvNr.v`）只回答基名，不展开 `vN..vN+count-1`；
+- 隐式寄存器（`c.jal -> x1`、`cm.pop*` 的 `c_rlist` 等）仍是物理名。
+
+可用 `physical-register?` / `opaque-register?` 区分两类名字。
+
 CSR 支持：
 
 ```scheme
@@ -782,7 +799,7 @@ racket run.rkt
 | `tools/instruction-effects/output.rkt` | 第 4 层：effect -> 对外表示 |
 | `tools/instruction-effects/tables.rkt` | 手写语义表 |
 | `tools/instruction-effects/context.rkt` | 扩展选择：`'all` 或显式列表 + xlen |
-| `tools/instruction-effects/registers.rkt` | x/f/v 名字规范化 |
+| `tools/instruction-effects/registers.rkt` | x/f/v 名字规范化；其它名字原样透传 |
 | `tools/instruction-effects/types.rkt` | effect / vector-group / csr-access |
 | `tools/instruction-effects-cli.rkt` | 命令行包装 |
 | `tools/LLVM-COMPARISON.md` | 与 LLVM RISC-V 后端的对照记录 |
