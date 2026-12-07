@@ -13,8 +13,7 @@
 (provide direct-plan?
          direct-plan-arities
          direct-plan-build
-         direct-plan-of
-         direct-plan-names)
+         direct-plan-of)
 
 (struct direct-plan (arities build) #:transparent)
 
@@ -77,6 +76,3 @@
 
 (define (direct-plan-of name)
   (and (symbol? name) (hash-ref direct-plans name #f)))
-
-(define (direct-plan-names)
-  (sort (hash-keys direct-plans) symbol<?))

@@ -4,11 +4,9 @@
 ;;; 助记符后缀: .aq / .rl / .aqrl。
 ;;; 这是唯一的后缀解析点; 其它模块只认 split-aqrl 的结果。
 
-(provide split-aqrl)
+(require racket/string)
 
-(define (string-suffix? s suffix)
-  (and (>= (string-length s) (string-length suffix))
-       (string=? (substring s (- (string-length s) (string-length suffix))) suffix)))
+(provide split-aqrl)
 
 ;; (amoadd.d.aqrl rd rs2 rs1) -> (values 'amoadd.d 1 1)
 ;; 只认三种规范后缀; .rlaq 之类落到"未知助记符"。

@@ -7,7 +7,7 @@
 | 文件 | 负责 | 不负责 |
 | --- | --- | --- |
 | `sexp.rkt` | `form?` / `name?` / `path?` / `normalize-path`；数据 item（含 `inline-data` 外壳）；地址表达式 | label、指令 |
-| `meta.rkt` | 带标签元数据的读取：`(tag (key value) …)` 的 `tagged-form?` / `tag-ref` / `tag-ref*` | 某个具体元数据的语义 |
+| `meta.rkt` | 带标签元数据的读取：`(tag (key value) …)` 的 `tagged-form?` / `tag-ref` / `tag-ref*` / `tag-values` / `row-ref*` / `row-values*` | 某个具体元数据的语义 |
 | `target.rkt` | XLEN、扩展、端序、整数 → 字节 | 名字解析 |
 
 ## 2. stage 输入 / 输出

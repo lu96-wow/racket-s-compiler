@@ -68,8 +68,8 @@
     [(null? datum) '()]
     [(unit-form? datum) (list datum)]
     [(and (form? datum) (eq? (car datum) 'build))
-     (define row (assq 'unit (cdr datum)))
-     (if row (parse-units (list (cons 'unit (cdr row)))) '())]
+     (define unit (tag-values* datum 'unit #f))
+     (if unit (parse-units (list (cons 'unit unit))) '())]
     [(and (list? datum) (andmap unit-form? datum)) datum]
     [else (error 'unit "extern-units 只接受 (unit ...) / (build ...) / unit 列表: ~e" datum)]))
 
@@ -77,8 +77,7 @@
   (tag-ref 'unit unit 'target))
 
 (define (unit-declaration-rows unit)
-  (define row (assq 'declarations (cdr unit)))
-  (if row (cdr row) '()))
+  (or (tag-values* unit 'declarations #f) '()))
 
 ;; unit 里的 label 行: (label 链 kind)
 (define (unit-label-rows units)

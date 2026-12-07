@@ -50,28 +50,39 @@
 ;; 入口
 ;; ---------------------------------------------------------------------------
 
-;; 扫一个输入: 返回 (values 输出 item 列表 下一个位置槽)。
+;; 扫一个输入: 返回 (values 输出 item 列表 最后一个位置槽)。
 ;; 名字表跨输入共享; 相邻 label 属于同一个槽, 非 label 之后的下一条 label 开新槽。
 (define (scan-input input names slot)
-  (define-values (rev-out _previous-was-label? _emitted-here slot*)
-    (for/fold ([rev-out '()] [previous-was-label? #f] [emitted-here '()] [slot slot])
-              ([it (in-list (as-items input))])
-      (check-item! it)
-      (cond
-        [(label-ish? it)
-         (define slot* (if previous-was-label? slot (add1 slot)))
-         (define chain (cdr it))
-         (define known (hash-ref names chain #f))
-         (when known
-           (unless (= known slot*)
-             (error 'flatten "label ~s is defined in two places" chain)))
-         (unless known (hash-set! names chain slot*))
-         (if (member chain emitted-here)
-             (values rev-out #t emitted-here slot*)     ; 同位置重复名字只写一次
-             (values (cons it rev-out) #t (cons chain emitted-here) slot*))]
-        [else
-         (values (cons it rev-out) #f '() slot)])))
-  (values (reverse rev-out) slot*))
+  (define out '())
+  (define seen-here '())
+  (define previous-was-label? #f)
+
+  (define (flush-label! it)
+    (unless previous-was-label?
+      (set! slot (add1 slot))
+      (set! seen-here '()))
+    (let* ([chain (cdr it)]
+           [known (hash-ref names chain #f)])
+      (when known
+        (unless (= known slot)
+          (error 'flatten "label ~s is defined in two places" chain)))
+      (unless known (hash-set! names chain slot))
+      ;; 同一位置重复写同一个名字只保留一次。
+      (unless (member chain seen-here)
+        (set! out (cons it out))
+        (set! seen-here (cons chain seen-here))))
+    (set! previous-was-label? #t))
+
+  (for ([it (in-list (as-items input))])
+    (check-item! it)
+    (cond
+      [(label-ish? it) (flush-label! it)]
+      [else
+       (set! out (cons it out))
+       (set! seen-here '())
+       (set! previous-was-label? #f)]))
+
+  (values (reverse out) slot))
 
 ;; flatten-inputs : (listof 输入)
 ;; -> (values (listof 原样 item 列表) 名字表)
@@ -79,7 +90,7 @@
 ;;   多个输入共享一张名字表；输入顺序和 item 顺序都保持不变。
 (define (flatten-inputs inputs)
   (define names (make-hash))
-  (define-values (outs _slot)
+  (define-values (outs _)
     (for/fold ([outs '()] [slot -1]) ([input (in-list inputs)])
       (define-values (out slot*) (scan-input input names slot))
       (values (cons out outs) slot*)))
@@ -87,7 +98,7 @@
 
 ;; flatten-program : (listof item) -> (listof item)   ; 单个输入
 (define (flatten-program prog)
-  (define-values (outs _names) (flatten-inputs (list prog)))
+  (define-values (outs _) (flatten-inputs (list prog)))
   (car outs))
 
 ;; flatten-items : 程序体 -> (values item 列表 名字表)

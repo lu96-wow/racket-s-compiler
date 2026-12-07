@@ -17,7 +17,6 @@
          syntax-plan-arities
          syntax-plan-arity
          syntax-plan-has-flags?
-         syntax-plan-build
          syntax-plan-apply
          syntax-plan-for)
 

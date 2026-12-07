@@ -37,7 +37,7 @@
 ;; 小工具
 ;; ---------------------------------------------------------------------------
 
-(define (set-layout-field layout key value)
+(define (replace-layout-row layout key value)
   (for/list ([row (in-list layout)])
     (if (and (pair? row) (eq? (car row) key))
         (cons key value)
@@ -51,17 +51,20 @@
 ;;   extern 地址直接来自输入侧 link 表
 ;; ---------------------------------------------------------------------------
 
-(define (collect-positions layout)
+(define (collect-positions measured)
   (define start-of
-    (for/hash ([seg (in-list (layout-segments layout))])
+    (for/hash ([seg (in-list (layout-segments measured))])
       (values (segment-field seg 'name)
               (segment-field seg 'start))))
   (define h (make-hash))
-  (for ([a (in-list (layout-anchors layout))])
-    (hash-set! h (cadr a)
-               (+ (hash-ref start-of (caddr a) 0)
-                  (cadddr a))))
-  (for ([row (in-list (layout-externs layout))])
+  (for ([a (in-list (layout-anchors measured))])
+    (define seg-name (caddr a))
+    (define start
+      (hash-ref start-of seg-name
+                (lambda ()
+                  (error 'check "anchor 指向未声明的段: ~e" a))))
+    (hash-set! h (cadr a) (+ start (cadddr a))))
+  (for ([row (in-list (or (layout-externs measured) '()))])
     (define addr (caddr row))
     (when addr (hash-set! h (cadr row) addr)))
   h)
@@ -70,12 +73,12 @@
 ;; 外部符号自检
 ;; ---------------------------------------------------------------------------
 
-(define (check-externs layout problem!)
+(define (check-externs measured problem!)
   (define local
-    (for/hash ([a (in-list (layout-anchors layout))])
+    (for/hash ([a (in-list (layout-anchors measured))])
       (values (cadr a) #t)))
   (define unlinked '())
-  (for ([row (in-list (layout-externs layout))])
+  (for ([row (in-list (or (layout-externs measured) '()))])
     (define chain (cadr row))
     (define addr (caddr row))
     (when (hash-ref local chain #f)
@@ -231,18 +234,18 @@
 ;; 入口
 ;; ---------------------------------------------------------------------------
 
-(define (check-layout target layout)
-  (unless (eq? (layout-phase layout) 'measured)
+(define (check-layout target measured)
+  (unless (eq? (layout-phase measured) 'measured)
     (error 'check
            "需要 measured-layout，先跑 layout（当前 phase: ~e）"
-           (layout-phase layout)))
+           (layout-phase measured)))
   (define xlen (target-xlen target))
-  (define positions (collect-positions layout))
+  (define positions (collect-positions measured))
   (define problems '())
   (define (problem! p) (set! problems (cons p problems)))
-  (define unlinked (check-externs layout problem!))
+  (define unlinked (check-externs measured problem!))
 
-  (for ([seg (in-list (layout-segments layout))])
+  (for ([seg (in-list (layout-segments measured))])
     (define seg-name (segment-field seg 'name))
     (define start (segment-field seg 'start))
     (for ([entry (in-list (segment-items seg))])
@@ -255,6 +258,6 @@
       (check-value-chains s positions unlinked problem!)
       (check-inline-value-chains s positions unlinked problem!)))
 
-  (set-layout-field layout 'problems
-                    (append (layout-problems layout)
-                            (reverse problems))))
+  (replace-layout-row measured 'problems
+                      (append (or (layout-problems measured) '())
+                              (reverse problems))))

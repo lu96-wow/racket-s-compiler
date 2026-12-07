@@ -17,6 +17,7 @@
 
 (require racket/list
          "../sexp.rkt"
+         "../meta.rkt"
          (only-in "../layout/layout.rkt"
                   layout-phase layout-origin layout-externs
                   layout-problems
@@ -56,11 +57,14 @@
     (define path (cadr a))
     (define seg (caddr a))
     (define off (cadddr a))
-    (list 'symbol path seg off (+ (hash-ref start-of seg) off))))
+    (define start
+      (hash-ref start-of seg
+                (lambda ()
+                  (error 'bind-labels "anchor 指向未声明的段: ~e" a))))
+    (list 'symbol path seg off (+ start off))))
 
 (define (layout-symbols layout)
-  (define hit (assoc 'symbols layout))
-  (and hit (cdr hit)))
+  (row-values* layout 'symbols #f))
 
 (define (symbol-row symbols path)
   (and path (findf (lambda (row) (equal? (cadr row) path)) symbols)))
@@ -85,8 +89,7 @@
   (cons 'link (cons (list 'base base) rows)))
 
 (define (layout-link layout)
-  (define hit (assoc 'link layout))
-  (and hit (cdr hit)))
+  (row-values* layout 'link #f))
 
 ;; ---------------------------------------------------------------------------
 ;; provides: 本镜像里的 label 链
@@ -113,8 +116,7 @@
 
 
 (define (layout-provides layout)
-  (define hit (assoc 'provides layout))
-  (and hit (cdr hit)))
+  (row-values* layout 'provides #f))
 
 ;; 绝对地址在最后一列
 (define (symbol-address row) (last row))

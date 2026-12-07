@@ -19,7 +19,8 @@
 ;;;
 ;;; 没有 succ / root? / CFG。可达性、DCE、块顺序都由前端决定。
 
-(require "sexp.rkt")
+(require "sexp.rkt"
+         "meta.rkt")
 
 (provide code?
          code-blocks
@@ -50,11 +51,11 @@
 
 (define (code-blocks c)
   (unless (code? c) (error 'code "expected code: ~e" c))
-  (cdr (assoc 'blocks (cdr c))))
+  (tag-values 'code c 'blocks))
 
 (define (code-falls c)
   (unless (code? c) (error 'code "expected code: ~e" c))
-  (cdr (assoc 'falls (cdr c))))
+  (tag-values 'code c 'falls))
 
 (define (make-code blocks falls)
   (list 'code
@@ -82,14 +83,13 @@
 ;;   (code (blocks ...) (falls ...))
 ;;   ((blocks ...) (falls ...))
 (define (sexp->code datum)
-  (define fields
+  (define rows
     (cond
       [(and (form? datum) (eq? (car datum) 'code)) (cdr datum)]
       [(list? datum) datum]
       [else (error 'code "expected code / ((blocks ...) (falls ...)): ~e" datum)]))
-  (define blocks-row (assoc 'blocks fields))
-  (unless blocks-row
+  (define blocks (row-values* rows 'blocks #f))
+  (unless blocks
     (error 'code "code is missing (blocks ...): ~e" datum))
-  (define falls-row (assoc 'falls fields))
-  (make-code (cdr blocks-row)
-             (if falls-row (cdr falls-row) '())))
+  (make-code blocks
+             (or (row-values* rows 'falls #f) '())))

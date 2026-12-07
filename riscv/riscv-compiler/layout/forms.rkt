@@ -85,13 +85,10 @@
   (tag-ref 'segment seg key))
 
 (define (segment-field* seg key default)
-  (tag-ref* 'segment seg key default))
+  (tag-ref* seg key default))
 
 (define (segment-items seg)
-  (define row (and (form? seg) (assq 'items (cdr seg))))
-  (unless row
-    (error 'segment "segment 需要 (items ...): ~e" seg))
-  (cdr row))
+  (tag-values 'segment seg 'items))
 
 ;; ---------------------------------------------------------------------------
 ;; 分类

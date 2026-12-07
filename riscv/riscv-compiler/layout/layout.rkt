@@ -57,8 +57,8 @@
 
 
 
-(define (clauses input key)
-  (for/list ([x (in-list (as-items input))]
+(define (clauses layout-spec key)
+  (for/list ([x (in-list (as-items layout-spec))]
              #:when (and (form? x) (eq? (car x) key)))
     x))
 
@@ -107,9 +107,9 @@
     (error 'layout "bad segment: ~e" s))
   (segment-decl name kind start end size align))
 
-(define (parse-segments input)
+(define (parse-segments layout-spec)
   (append*
-   (for/list ([cl (in-list (clauses input 'segments))])
+   (for/list ([cl (in-list (clauses layout-spec 'segments))])
      (for/list ([s (in-list (cdr cl))])
        (parse-segment s)))))
 
@@ -126,15 +126,26 @@
     (set! cursor end*)
     (segment (segment-decl-name d) (segment-decl-kind d) start* end* align)))
 
-;; 这次布局用的**镜像基址**: spec 里第一条 (origin …), 缺省 0。
+;; 这次布局用的**镜像基址**: spec 里唯一的 (origin …), 缺省 0。
 ;; 它不参与布局计算以外的任何事, 但要跟着产物走: 绝对地址是“相对谁”的数,
 ;; 整体搬到别的地址时所有地址加 (新 base - base), 所以下游(link 表)必须知道它。
-(define (origin-of input)
-  (define cl (findf (lambda (x) (eq? (car x) 'origin)) (clauses input 'origin)))
-  (or (and cl (= 2 (length cl)) (cadr cl)) 0))
+(define (origin-of layout-spec)
+  (define rows (clauses layout-spec 'origin))
+  (case (length rows)
+    [(0) 0]
+    [(1)
+     (define row (car rows))
+     (unless (= 2 (length row))
+       (error 'layout "bad origin: ~e" row))
+     (define origin (cadr row))
+     (unless (exact-nonnegative-integer? origin)
+       (error 'layout "origin must be a non-negative integer: ~e" origin))
+     origin]
+    [else
+     (error 'layout "duplicate origin clause: ~e" rows)]))
 
-(define (parse-places input)
-  (for/list ([cl (in-list (clauses input 'place))])
+(define (parse-places layout-spec)
+  (for/list ([cl (in-list (clauses layout-spec 'place))])
     (unless (and (>= (length cl) 3) (symbol? (cadr cl)))
       (error 'layout "bad place: ~e" cl))
     (cons (cadr cl)
@@ -395,10 +406,10 @@
 ;; 入口
 ;; ---------------------------------------------------------------------------
 
-(define (layout-program target code data layout-input [externs '()])
-  (define origin (origin-of layout-input))
-  (define segs (resolve-segment-starts (parse-segments layout-input) origin))
-  (define places (parse-places layout-input))
+(define (layout-program target code data layout-spec [externs '()])
+  (define origin (origin-of layout-spec))
+  (define segs (resolve-segment-starts (parse-segments layout-spec) origin))
+  (define places (parse-places layout-spec))
   (define problems '())
   (define (problem! p) (set! problems (cons p problems)))
 
@@ -423,14 +434,12 @@
                 (reverse problems)))
 
 ;; 产物字段的便捷访问器(测试/上层用)。
-;; layout 是"行列表", 不是 (tag 字段 ...) 形式; 标量行和多值行分开读。
+;; layout 是行列表; 标量行和多值行分开读。
 (define (layout-row-value layout key)
-  (define row (assoc key layout))
-  (and row (cadr row)))
+  (row-ref* layout key #f))
 
 (define (layout-row-values layout key)
-  (define row (assoc key layout))
-  (and row (cdr row)))
+  (row-values* layout key #f))
 
 (define (layout-phase layout) (layout-row-value layout 'phase))
 

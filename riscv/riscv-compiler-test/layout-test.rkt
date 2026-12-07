@@ -211,6 +211,19 @@
 (check-equal? (for/list ([seg (in-list (cdr (assq 'segments auto-laid)))])
                        (cadr (assq 'end (cdr seg))))
               (list #x400010 #x401008))
+;; origin 必须是唯一的非负整数
+(check-error "重复 origin"
+             (lambda ()
+               (lay (one-block '((jalr x0 ra 0))) '()
+                    '((origin 0) (origin 1)
+                      (segments (segment (name c) (kind code) (size 16) (align 4)))
+                      (place c (main))))))
+(check-error "负 origin"
+             (lambda ()
+               (lay (one-block '((jalr x0 ra 0))) '()
+                    '((origin -1)
+                      (segments (segment (name c) (kind code) (size 16) (align 4)))
+                      (place c (main))))))
 ;; 两者都不给: 容量无从校验, 直接报错
 (check-error "段声明缺容量" (lambda () (lay (one-block '((jalr x0 ra 0))) '()
                                         '((segments (segment (name c) (kind code) (align 4)))

@@ -24,6 +24,7 @@
 
 (require racket/list
          "sexp.rkt"
+         "meta.rkt"
          "unit.rkt"
          (only-in "code.rkt" code-blocks block-head block-items)
          (only-in "externs.rkt" extern-link-tables))
@@ -36,16 +37,16 @@
 ;; 小工具
 ;; ---------------------------------------------------------------------------
 
-(define (link-row build)
-  (and (form? build) (assq 'link (cdr build))))
+(define (link-values build)
+  (or (tag-values* build 'link #f) '()))
 
 (define (link-rows build)
-  (define row (link-row build))
-  (if row (cddr row) '()))
+  (define values (link-values build))
+  (if (pair? values) (cdr values) '()))
 
 (define (link-base build)
-  (define row (link-row build))
-  (if row (cadr row) '(base 0)))
+  (define values (link-values build))
+  (if (pair? values) (car values) '(base 0)))
 
 ;; 连续 label + items 组成一个 data 块。
 ;; labels 是"链的列表": 一个位置可能有多个名字 ((d a) (d b))。

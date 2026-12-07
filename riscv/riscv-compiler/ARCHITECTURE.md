@@ -94,7 +94,7 @@
 | `code.rkt` | backend 代码契约：`code` / `blocks` / `falls`；不含 CFG |
 | `code/insn.rkt` | 指令分类、目标位置、显式形式 arity |
 | `frontend/blockify.rkt` | 前端参考结构：扁平 item -> `code` |
-| `meta.rkt` | 带标签元数据的公共读取器：`tagged-form?` / `tag-ref` / `tag-ref*` |
+| `meta.rkt` | 带标签元数据的公共读取器：`tagged-form?` / `tag-ref` / `tag-ref*` / `tag-values` / `row-ref*` / `row-values*` |
 | `unit.rkt` | 布局前接口：label 声明 / kind |
 | `target.rkt` | `(struct target (xlen extensions))`；端序固定 little；`integer->bytes` / `padding-bytes` |
 

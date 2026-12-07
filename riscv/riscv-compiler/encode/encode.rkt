@@ -31,7 +31,7 @@
                   layout-problems layout-phase layout-segments)
          "../layout/forms.rkt"
          (only-in "../bind-labels/bind.rkt"
-                  bound-layout? layout-symbols layout-link layout-provides
+                  layout-symbols layout-link layout-provides
                   symbol-row symbol-address eval-symbol-address)
          (only-in "../../riscv-help/main.rkt"
                   jump-jal jump-auipc-jalr
@@ -50,11 +50,11 @@
 
 ;; (offset k ...) 是断言: 走到这条 item 时, 已落的位置必须正好是 k。
 ;; 两种段(材料化 / hole)共用同一条断言, 所以两边的报错不会分叉。
-(define (check-offset! name at reached it)
-  (unless (= at reached)
+(define (check-offset! name expected actual it)
+  (unless (= expected actual)
     (error 'encode
            "段 ~a 的偏移不一致: layout 说 ~a, encode 算到 ~a (item ~e)"
-           name at reached it)))
+           name expected actual it)))
 
 ;; 符号行是 (symbol 链 段名 偏移 绝对地址); 查找/取地址复用 bind-labels 的实现
 (define (resolve-symbol symbols chain)
@@ -62,8 +62,8 @@
   (unless row (error 'encode "undefined symbol: ~s" chain))
   (symbol-address row))
 
-(define (value->bytes w v symbols)
-  (integer->bytes w (eval-symbol-address v symbols)))
+(define (value->bytes width value symbols)
+  (integer->bytes width (eval-symbol-address value symbols)))
 
 ;; 操作数: 寄存器名/立即数原样交给 insn.rkt;
 ;; 控制转移的目标是链 -> 在原位置换成相对当前 item 的偏移。
@@ -173,13 +173,13 @@
 
 ;; 一条 item 占多少字节由它自己决定; 两种段共用同一个 offset 游标与断言。
 ;; handle-item 返回"这条 item 推进了多少字节"。
-(define (walk-segment name start entries handle-item)
+(define (walk-segment name segment-start entries handle-item)
   (define cursor 0)
   (for ([entry (in-list entries)])
-    (define at (cadr entry))
+    (define item-offset (cadr entry))
     (define it (caddr entry))
-    (check-offset! name at cursor it)
-    (set! cursor (+ cursor (handle-item it (+ start at)))))
+    (check-offset! name item-offset cursor it)
+    (set! cursor (+ cursor (handle-item it (+ segment-start item-offset)))))
   cursor)
 
 ;; value / bytes / fill 是数据 item 的三种落字节方式; data 段和 inline-data 共用。
@@ -272,32 +272,32 @@
 ;; 入口
 ;; ---------------------------------------------------------------------------
 
-(define (encode-layout target layout
+(define (encode-layout target bound-layout
                        #:unit [unit '()])
-  (unless (eq? (layout-phase layout) 'bound)
+  (unless (eq? (layout-phase bound-layout) 'bound)
     (error 'encode
            "需要 bind-labels 之后的 bound-layout；先跑 bind-labels（当前 phase: ~e）"
-           (layout-phase layout)))
-  (define problems (layout-problems layout))
+           (layout-phase bound-layout)))
+  (define problems (layout-problems bound-layout))
   (when (pair? problems)
-    (error 'encode "layout 还有未解决的 problems, 拒绝出产物:~%~a"
+    (error 'encode "bound-layout 还有未解决的 problems, 拒绝出产物:~%~a"
            (string-join
             (for/list ([p (in-list problems)])
               (format "  ~s" p))
             "\n")))
-  (define symbols (layout-symbols layout))
+  (define symbols (layout-symbols bound-layout))
   ;; link / provides 原样搬运: 它们是 bind-labels 已经算好的, 本层不重算。
-  (define link (layout-link layout))
-  (define provides (layout-provides layout))
+  (define link (layout-link bound-layout))
+  (define provides (layout-provides bound-layout))
   (unless link
-    (error 'encode "bound-layout 里没有 link 表: ~e" (map car layout)))
+    (error 'encode "bound-layout 里没有 link 表: ~e" (map car bound-layout)))
   (unless provides
-    (error 'encode "bound-layout 里没有 provides: ~e" (map car layout)))
+    (error 'encode "bound-layout 里没有 provides: ~e" (map car bound-layout)))
   ;; 核心产物只有 link + provides + segment；unit 是可选接口。
   (append
    (list 'build
          (cons 'link link)
          (cons 'provides provides))
    (if (null? unit) '() (list (cons 'unit (cdr unit))))
-   (for/list ([seg (in-list (layout-segments layout))])
+   (for/list ([seg (in-list (layout-segments bound-layout))])
      (encode-segment target seg symbols))))

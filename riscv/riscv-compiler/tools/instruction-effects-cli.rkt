@@ -48,7 +48,7 @@
 
 (define extensions
   (cond
-    [(and (all? ) (ext-arg))
+    [(and (all?) (ext-arg))
      (eprintf "error: --all and --ext are mutually exclusive\n")
      (exit 1)]
     [(ext-arg) => parse-ext-list]

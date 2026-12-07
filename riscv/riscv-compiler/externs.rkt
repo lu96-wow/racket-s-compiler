@@ -19,7 +19,7 @@
 ;;; 两个绝对地址相减。base 的意义在“整体搬迁”（所有地址加 Δ）时给人看的锚，
 ;;; 现在只解析、不校验（详见 layout/DESIGN.md 的“外部符号”一节）。
 ;;;
-;;; 地址未知的条目现在**编不出来**：没有 reloc 层，layout 会报
+;;; 地址未知的条目现在**编不出来**：没有 reloc 层，check 会报
 ;;; (unlinked-external 链)。这是故意的 —— 宁可拒绝，也不产出一个
 ;;; “看着能跑”的镜像。
 
@@ -27,7 +27,6 @@
 
 (provide parse-externs
          extern-rows
-         extern-bases
          extern-names
          extern-link-tables)
 
@@ -88,10 +87,7 @@
   (values (reverse bases) rows))
 
 (define (extern-rows datum)
-  (let-values ([(bases rows) (parse-externs datum)]) rows))
-
-(define (extern-bases datum)
-  (let-values ([(bases rows) (parse-externs datum)]) bases))
+  (let-values ([(_ rows) (parse-externs datum)]) rows))
 
 ;; 每份 link 表保留自己的 base: (listof (cons base rows))
 (define (extern-link-tables datum)
@@ -99,6 +95,6 @@
     (define-values (b rows) (parse-link-table t))
     (cons b rows)))
 
-;; 外部符号的名字(链)，不管地址知不知道 —— flatten 只要名字。
+;; 外部符号的名字(链)，不管地址知不知道。
 (define (extern-names datum)
   (map cadr (extern-rows datum)))

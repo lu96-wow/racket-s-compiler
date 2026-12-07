@@ -41,10 +41,7 @@
   (reverse rev-plan))
 
 (define (plan-position p)
-  (cond
-    [(exact-integer? p) p]
-    [(and (pair? p) (exact-integer? (cadr p))) (cadr p)]
-    [else #f]))
+  (and (pair? p) (exact-integer? (cadr p)) (cadr p)))
 
 (define (native-plan-arity plan)
   (define xs (filter values (map plan-position plan)))
@@ -58,6 +55,5 @@
     (cond
       [(eq? p 'aq) aq]
       [(eq? p 'rl) rl]
-      [(exact-integer? p) (operand-kind-value target 'plain (list-ref operands p))]
       [(pair? p) (operand-kind-value target (car p) (list-ref operands (cadr p)))]
       [else (error 'encode-instruction "bad native-plan entry: ~e" p)])))

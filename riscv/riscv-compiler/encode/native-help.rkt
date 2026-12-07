@@ -14,10 +14,10 @@
 
 (provide native-branch-long)
 
-(define (native-branch-long mnemonic rs1 rs2 offset jump-expander)
+(define (native-branch-long condition rs1 rs2 offset make-jump)
   (define insns
-    (branch-long mnemonic rs1 rs2 offset jump-expander))
+    (branch-long condition rs1 rs2 offset make-jump))
   (define first (car insns))
-  ;; first = (inverse rs1 rs2 skip)
+  ;; first = (inverse rs1 rs2 skip); 这里改成 native 的 (inverse skip rs1 rs2)。
   (cons (list (car first) (cadddr first) (cadr first) (caddr first))
         (cdr insns)))
