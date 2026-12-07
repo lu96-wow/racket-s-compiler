@@ -29,8 +29,8 @@
 ;; => '(v4 v5 v6 v7)
 
 (instruction-effect '(csrrw a0 a1 mstatus))
-;; => reads: gpr=(x11) csr=(mstatus)
-;;    writes: gpr=(x10) csr=(mstatus)
+;; => ((reads  (gpr x11) (fpr) (vector) (csr (mstatus . 768)))
+;;     (writes (gpr x10) (fpr) (vector) (csr (mstatus . 768))))
 ```
 
 命令行：
@@ -85,35 +85,47 @@ racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
 - `#:xlen` 默认 `rv64`；显式列表里有 `rv32_*` / `rv64_*` 时会推断并校验；
 - 不再使用 `target-rv64-base` / `target-rv64-all` 这种 profile 映射。
 
-## API
+## 输出
+
+公开入口只返回纯数据（列表 / 点对），不返回 struct：
 
 ```racket
-(instruction-effect insn
-                    #:extensions 'all
-                    #:xlen #f
-                    #:lmul 1)
-;; -> effect: gpr/fpr/vector/csr 的读集 + 写集
-
-(instruction-write-registers insn ...)
-;; -> 写集：gpr + fpr + 展开后的 vector
-
-(instruction-read-registers insn ...)
-;; -> 读集：gpr + fpr + 展开后的 vector
-
-(effect-write-register-list effect)  ; 写集
-(effect-csr-write-list effect)       ; CSR 写集
-(effect-read-register-list effect)   ; 读集
-(effect-csr-read-list effect)        ; CSR 读集
-(effect->sexp effect)                ; 给工具/调试看的结构化结果
+(instruction-effect insn ...)
+;; => ((reads  (gpr ...) (fpr ...) (vector ...) (csr ...))
+;;     (writes (gpr ...) (fpr ...) (vector ...) (csr ...)))
 ```
 
-`vector-group` 现在同时用于读组和写组，`source` 有两种：
+- 每一项是 `(类别 . 内容)`；`(gpr x11 x12)`、`(fpr)`、`(vector)`、`(csr)`；
+- `vector` 项是 `(base count source)`，`source` 为 `'fixed` 或 `'lmul`；
+- `csr` 项是 `(名字 . 编号)` 点对，例如 `(mstatus . 768)`；
+- 取某项用 `(cdr (assq 'gpr (cdr (assq 'reads e))))`。
 
-- `'fixed`：整寄存器 load/store、`vmvNr.v`、mask load，组大小由助记符决定；
-- `'lmul`：普通向量指令，组大小由 `#:lmul` 决定。
+```racket
+(csrrw a0 a1 mstatus)
+=> ((reads  (gpr x11) (fpr) (vector) (csr (mstatus . 768)))
+    (writes (gpr x10) (fpr) (vector) (csr (mstatus . 768))))
 
-读集和写集使用同一套 `vector-group` 结构，只是分别放在
-`effect-vector-reads` / `effect-vector-writes`。
+(vadd.vv 1 v2 v3 v4) #:lmul 4
+=> ((reads  (gpr) (fpr) (vector (v2 4 lmul) (v3 4 lmul))
+            (csr (vl . 3104) (vtype . 3105)))
+    (writes (gpr) (fpr) (vector (v4 4 lmul)) (csr)))
+
+(add myout mya myb)
+=> ((reads  (gpr mya myb) (fpr) (vector) (csr))
+    (writes (gpr myout) (fpr) (vector) (csr)))
+```
+
+只需要扁平列表时用：
+
+```racket
+(instruction-write-registers insn ...)  ; 写集：gpr + fpr + 展开后的 vector
+(instruction-read-registers insn ...)   ; 读集：gpr + fpr + 展开后的 vector
+(instruction-csr-writes insn ...)       ; CSR 写集（名字列表）
+(instruction-csr-reads insn ...)        ; CSR 读集（名字列表）
+```
+
+`effect->data` 接受分层入口 `roles->effect` 的 struct 结果，同样返回上面的纯数据。
+`effect` / `vector-group` / `csr-access` 这些 struct 只出现在分层内部（`lower.rkt`）。
 
 ## 分层
 
@@ -136,7 +148,7 @@ s-exp
 | resolve | `instruction-effects/resolve.rkt` | 名字对应的 `instruction-info` 是哪个，操作数怎么一一绑定 |
 | roles | `instruction-effects/roles.rkt` | 每个操作数的语义角色；隐式读写；CSR 读写条件 |
 | lower | `instruction-effects/lower.rkt` | 读/写角色 -> 寄存器对、向量组、CSR 条件、x0 的机械展开 |
-| output | `instruction-effects/output.rkt` | 如何投影成对外列表/s-exp |
+| output | `instruction-effects/output.rkt` | 如何投影成对外纯数据 |
 | tables | `instruction-effects/tables.rkt` | 手写语义表；不放遍历逻辑 |
 | main | `instruction-effects/main.rkt` | 串流水线，导出公共 API |
 

@@ -68,14 +68,8 @@ racket tools/instruction-effects-cli.rkt --all '(add a0 a1 a2)'
 xlen: rv64
 extensions: all (94)
 instruction: (add a0 a1 a2)
-reads: (x11 x12)
-csr-reads: ()
-writes: (x10)
-csr-writes: ()
-(effects
- (reads (gpr (x11 x12)) (fpr ()) (vector ()) (csr ()))
- (writes (gpr (x10)) (fpr ()) (vector ()) (csr ()))
- (lmul 1))
+((reads (gpr x11 x12) (fpr) (vector) (csr))
+ (writes (gpr x10) (fpr) (vector) (csr)))
 ```
 
 常用例子：
@@ -145,21 +139,32 @@ CLI 选项：
 ;; => '(v2 v3 v4 v5 v6)
 ```
 
-需要分开看 GPR / FPR / vector / CSR：
+需要分开看 GPR / FPR / vector / CSR 时，直接读数据：
 
 ```racket
 (define e (instruction-effect '(csrrw a0 a1 mstatus)))
+;; => ((reads  (gpr x11) (fpr) (vector) (csr (mstatus . 768)))
+;;     (writes (gpr x10) (fpr) (vector) (csr (mstatus . 768))))
 
-(effect-gpr-reads e)      ; '(x11)
-(effect-fpr-reads e)      ; '()
-(effect-vector-reads e)   ; '()
-(effect-csr-read-list e)      ; (list (csr-access 'mstatus 768))
+(define reads  (cdr (assq 'reads e)))
+(define writes (cdr (assq 'writes e)))
 
-(effect-gpr-writes e)     ; '(x10)
-(effect-fpr-writes e)     ; '()
-(effect-vector-writes e)  ; '()
-(effect-csr-writes e)     ; (list (csr-access 'mstatus 768))
-(effect-lmul e)           ; 1
+(cdr (assq 'gpr reads))     ; '(x11)
+(cdr (assq 'fpr reads))     ; '()
+(cdr (assq 'vector reads))  ; '()
+(cdr (assq 'csr reads))     ; '((mstatus . 768))
+
+(cdr (assq 'gpr writes))    ; '(x10)
+(cdr (assq 'csr writes))    ; '((mstatus . 768))
+```
+
+只要扁平列表：
+
+```racket
+(instruction-read-registers '(csrrw a0 a1 mstatus))   ; '(x11)
+(instruction-write-registers '(csrrw a0 a1 mstatus))  ; '(x10)
+(instruction-csr-reads '(csrrw a0 a1 mstatus))        ; '(mstatus)
+(instruction-csr-writes '(csrrw a0 a1 mstatus))       ; '(mstatus)
 ```
 
 ---
@@ -468,56 +473,70 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
                     #:lmul 1)
 ```
 
-返回：
+返回纯数据（列表/点对，没有 struct）：
 
 ```racket
-(struct effect
-  (gpr-reads      ; (listof symbol) x1..x31
-   fpr-reads      ; (listof symbol) f0..f31
-   vector-reads   ; (listof vector-group)
-   csr-reads      ; (listof csr-access)
-   gpr-writes     ; (listof symbol) x1..x31
-   fpr-writes     ; (listof symbol) f0..f31
-   vector-writes  ; (listof vector-group)
-   csr-writes     ; (listof csr-access)
-   lmul))
+((reads
+   (gpr    x11 x12 ...)              ; (gpr . (x1..x31))
+   (fpr    f1 f2 ...)                ; (fpr . (f0..f31))
+   (vector (base count source) ...)  ; 每个组是一个三元列表
+   (csr    (name . number) ...))     ; 每个 CSR 是一个点对
+ (writes
+   (gpr    ...)
+   (fpr    ...)
+   (vector ...)
+   (csr    ...)))
 ```
 
-### 4.4 `vector-group`
+每一项都是 `(类别 . 内容)`，用 `(cdr (assq 'gpr (cdr (assq 'reads e))))` 取值。
+`x0` 和空类别不会出现（列表为空）。
+
+示例：
 
 ```racket
-(struct vector-group (base count source))
+(instruction-effect '(add a0 a1 a2))
+;; => ((reads  (gpr x11 x12) (fpr) (vector) (csr))
+;;     (writes (gpr x10) (fpr) (vector) (csr)))
+
+(instruction-effect '(vadd.vv 1 v2 v3 v4) #:lmul 4)
+;; => ((reads  (gpr) (fpr) (vector (v2 4 lmul) (v3 4 lmul))
+;;             (csr (vl . 3104) (vtype . 3105)))
+;;     (writes (gpr) (fpr) (vector (v4 4 lmul)) (csr)))
 ```
 
-- `base`：`v0`..`v31`
-- `count`：这一条指令读/写的寄存器个数
+### 4.4 `vector` 项
+
+```racket
+(base count source)
+```
+
+- `base`：`v0`..`v31`，或前端自己的不透明名字；
+- `count`：这一条指令读/写的寄存器个数；
 - `source`：
   - `'fixed`：组大小由助记符决定，例如 `vl2re8.v`、`vmv8r.v`、`vlm.v`、`vsm.v`
   - `'lmul`：组大小由 `#:lmul` 决定
 
-### 4.5 `csr-access`
+### 4.5 `csr` 项
 
 ```racket
-(struct csr-access (name number))
+(name . number)
 ```
 
 例如：
 
 ```racket
-(csr-access 'mstatus 768)
-(csr-access 'vl 3104)
+(mstatus . 768)
+(vl . 3104)
 ```
 
-### 4.6 `effect->sexp`
+### 4.6 `effect->data`
 
-给调试/工具看：
+分层入口 `roles->effect` 返回的是内部 struct；`effect->data` 把它投影成上面的纯数据：
 
 ```racket
-(effect->sexp (instruction-effect '(csrrw a0 a1 mstatus)))
-;; => (effects
-;;     (reads (gpr (x11)) (fpr ()) (vector ()) (csr ((mstatus 768))))
-;;     (writes (gpr (x10)) (fpr ()) (vector ()) (csr ((mstatus 768))))
-;;     (lmul 1))
+(effect->data (roles->effect roles lmul))  ; struct -> 数据
+;; => ((reads  (gpr x11) (fpr) (vector) (csr (mstatus . 768)))
+;;     (writes (gpr x10) (fpr) (vector) (csr (mstatus . 768))))
 ```
 
 ---
@@ -653,7 +672,7 @@ s-exp
 | resolve | `instruction-effects/resolve.rkt` | 查 `instruction-info`，绑定操作数 |
 | roles | `instruction-effects/roles.rkt` | 操作数角色、隐式读写、CSR 读写条件 |
 | lower | `instruction-effects/lower.rkt` | 读/写角色 -> 寄存器对、向量组、CSR 条件、`x0` |
-| output | `instruction-effects/output.rkt` | 对外列表 / s-exp |
+| output | `instruction-effects/output.rkt` | 对外纯数据 |
 | tables | `instruction-effects/tables.rkt` | 手写语义表 |
 | main | `instruction-effects/main.rkt` | 串流水线、导出 API |
 

@@ -76,19 +76,13 @@
    (with-handlers ([exn:fail? (lambda (e)
                                 (eprintf "error: ~a\n" (exn-message e))
                                 (exit 1))])
-     (define effect
-       (instruction-effect insn
-                           #:extensions extensions
-                           #:xlen xlen
-                           #:lmul (lmul)))
      (printf "xlen: ~a\n" (context-xlen ctx))
      (printf "extensions: ~a\n"
              (if (eq? extensions 'all)
                  (format "all (~a)" (length (context-extensions ctx)))
                  (context-extensions ctx)))
      (printf "instruction: ~s\n" insn)
-     (printf "reads: ~s\n" (effect-read-register-list effect))
-     (printf "csr-reads: ~s\n" (effect-csr-read-list effect))
-     (printf "writes: ~s\n" (effect-write-register-list effect))
-     (printf "csr-writes: ~s\n" (effect-csr-write-list effect))
-     (pretty-write (effect->sexp effect)))])
+     (pretty-write (instruction-effect insn
+                                       #:extensions extensions
+                                       #:xlen xlen
+                                       #:lmul (lmul))))])

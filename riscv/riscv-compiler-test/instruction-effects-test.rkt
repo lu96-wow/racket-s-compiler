@@ -9,6 +9,8 @@
                   instruction-effect
                   instruction-write-registers
                   instruction-read-registers
+                  instruction-csr-writes
+                  instruction-csr-reads
                   physical-register?
                   opaque-register?
                   effect-write-register-list
@@ -45,9 +47,9 @@
                                #:lmul lmul))
 
 (define (csrs xlen insn)
-  (effect-csr-write-list (instruction-effect insn
-                                       #:extensions 'all
-                                       #:xlen xlen)))
+  (instruction-csr-writes insn
+                          #:extensions 'all
+                          #:xlen xlen))
 
 (define (reads xlen insn [lmul 1])
   (instruction-read-registers insn
@@ -56,9 +58,9 @@
                               #:lmul lmul))
 
 (define (read-csrs xlen insn)
-  (effect-csr-read-list (instruction-effect insn
-                                            #:extensions 'all
-                                            #:xlen xlen)))
+  (instruction-csr-reads insn
+                         #:extensions 'all
+                         #:xlen xlen))
 
 (define ctx64 (make-context #:extensions 'all #:xlen 'rv64))
 (define ctx32 (make-context #:extensions 'all #:xlen 'rv32))
@@ -128,6 +130,43 @@
 (check-true (opaque-register? 'myreg))
 (check-true (physical-register? 'a0))
 (check-false (opaque-register? 'a0))
+
+;; ---------------------------------------------------------------------------
+;; 公开输出是纯数据（列表/点对），不含 struct
+;; ---------------------------------------------------------------------------
+
+(check-equal? (instruction-effect '(add a0 a1 a2))
+              '((reads  (gpr x11 x12) (fpr) (vector) (csr))
+                (writes (gpr x10) (fpr) (vector) (csr))))
+
+(check-equal? (instruction-effect '(csrrw a0 a1 mstatus))
+              '((reads  (gpr x11) (fpr) (vector) (csr (mstatus . 768)))
+                (writes (gpr x10) (fpr) (vector) (csr (mstatus . 768)))))
+
+(check-equal? (instruction-effect '(vadd.vv 1 v2 v3 v4) #:lmul 4)
+              '((reads  (gpr) (fpr) (vector (v2 4 lmul) (v3 4 lmul))
+                        (csr (vl . 3104) (vtype . 3105)))
+                (writes (gpr) (fpr) (vector (v4 4 lmul)) (csr))))
+
+(check-equal? (instruction-effect '(add myout mya myb))
+              '((reads  (gpr mya myb) (fpr) (vector) (csr))
+                (writes (gpr myout) (fpr) (vector) (csr))))
+
+(define (plain-data? v)
+  (cond
+    [(struct? v) #f]
+    [(pair? v) (and (plain-data? (car v)) (plain-data? (cdr v)))]
+    [else #t]))
+
+(for ([insn (in-list '((add a0 a1 a2)
+                       (csrrw a0 a1 mstatus)
+                       (amocas.q a0 a1 a2)
+                       (cm.pop 4 0)))])
+  (check-true (plain-data? (instruction-effect insn)) (format "~s" insn))
+  (check-true (plain-data? (instruction-effect insn #:extensions 'all #:xlen 'rv64))
+              (format "~s" insn)))
+
+(check-true (plain-data? (instruction-effect '(vadd.vv 1 v2 v3 v4) #:lmul 4)))
 
 ;; ---------------------------------------------------------------------------
 ;; 输出只使用 raw 名 xN/fN/vN，不吐 ABI 别名
