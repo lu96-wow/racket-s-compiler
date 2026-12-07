@@ -6,7 +6,7 @@
 
 这个目录回答一个问题：
 
-> 输入一条 native RISC-V s-expression 指令，返回它读取和修改的架构寄存器。
+> 输入一条 native RISC-V s-expression 指令，返回它读取和修改的寄存器（物理名或前端自己的命名）。
 
 它不是编码器，也不改 `riscv-compiler` 流水线；事实来源仍然是
 `riscv-asm` 的 `instruction-info`，这里只补“操作数名 -> 读/写语义”的缺口。
@@ -45,7 +45,7 @@ racket tools/instruction-effects-cli.rkt --all --xlen rv32 '(c.jal 8)'
 ## 命名约定
 
 规范寄存器名是 `xN/fN/vN`。`zero/ra/sp/a0`、`ft0/fa0` 等 ABI 名只是输入兼容别名，
-入口会统一转换；内部角色、隐式写和所有输出都只使用 `xN/fN/vN`。
+入口会统一转换；物理名在内部角色、隐式写和输出里一律写作 `xN/fN/vN`。
 
 除此之外的任何符号（前端优化里的虚拟寄存器 `my-vreg`、`%r1` 等）不会被拒绝：
 它按“不透明寄存器身份”原样进、原样出，所以可以直接用前端自己的命名问读写集。
@@ -137,7 +137,7 @@ s-exp
   -> resolved  (查 instruction-info + 绑定操作数)       ; 编码事实
   -> roles     (read-gpr / write-gpr / read-vector / write-vector / ...)  ; 语义角色
   -> effect    (展开寄存器对/向量组、CSR 条件、丢 x0)   ; 读集 + 写集
-  -> output    (读写 x/f/v 列表、CSR 列表、可读 s-exp)
+  -> output    (effect -> 纯数据 / 扁平列表)
 ```
 
 对应文件：

@@ -226,7 +226,7 @@ ft0..ft11 fs0..fs11 fa0..fa7
 规则：
 
 - 输入可以写整数、`xN/fN/vN` 或 ABI 别名；
-- 内部角色、隐式写、`effect` 和输出只使用 `xN/fN/vN`；
+- 物理名在内部角色、隐式写、`effect` 和输出里一律写作 `xN/fN/vN`；
 - 输出永远不会出现 `sp`、`a0`、`fa0` 这类 ABI 名；
 - `x0` 写入和读取都会从读写集里删除；
 - CSR 名字/编号是独立命名空间，不和 GPR/FPR/vector 混用。
@@ -489,7 +489,7 @@ Zalasr 的 `.aq` / `.rl` 是指令名的一部分：
 ```
 
 每一项都是 `(类别 . 内容)`，用 `(cdr (assq 'gpr (cdr (assq 'reads e))))` 取值。
-`x0` 和空类别不会出现（列表为空）。
+`x0` 不会出现；没有内容的类别是空列表，例如 `(fpr)`。
 
 示例：
 
@@ -663,7 +663,7 @@ s-exp
   -> resolved  (instruction-info + bound operands)
   -> roles     (write-gpr / write-fpr / write-vector / ... 读角色 + 写角色)
   -> effect    (expand pair/vector, CSR condition, drop x0; 读 + 写)
-  -> output    (read/write register list / CSR list / s-exp)
+  -> output    (effect -> data / flat lists)
 ```
 
 | 层 | 文件 | 只回答什么 |
@@ -802,6 +802,8 @@ racket run.rkt
 - 编译器伪形式；
 - 错误路径；
 - 分层中间结果；
+- 任意命名（虚拟寄存器）透传；
+- 公开输出是纯数据（递归检查不含 struct）；
 - 所有 `rd*` / `vd` token 的覆盖检查。
 
 ---
