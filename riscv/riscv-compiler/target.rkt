@@ -19,6 +19,7 @@
 
 (provide (struct-out target)
          target-rv64-base
+         target-rv64-fd
          target-rv64-all
          target-rv32-all
          integer->bytes
@@ -33,6 +34,13 @@
             rv64_i rv64_m rv64_a
             rv_c rv64_c
             rv_zicsr rv_zifencei)))
+
+;; rv64 base + 单/双精度浮点。
+(define target-rv64-fd
+  (target 'rv64
+          (sort (append (target-extensions target-rv64-base)
+                        '(rv_f rv_d))
+                symbol<?)))
 
 
 ;; 全扩展 profile:

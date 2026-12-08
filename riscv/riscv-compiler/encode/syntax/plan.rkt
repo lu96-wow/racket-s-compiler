@@ -36,7 +36,7 @@
 (define (native->syntax-plan info)
   (define plan (native-plan-of info))
   (syntax-plan 'native
-               (list (native-plan-arity plan))
+               (native-plan-arities plan)
                (native-plan-has-flags? plan)
                (lambda (target operands aq rl)
                  (native-plan->args plan target operands aq rl))))

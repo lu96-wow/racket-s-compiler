@@ -144,6 +144,78 @@
       '()))
 
 ;; ------------------------------------------------------------
+;; FPR：f0..f31 + ABI 别名
+;;
+;; 与 x-registers 完全独立：两张表的编号都是 0..31，但寄存器类不同。
+;; 规范身份是 f 寄存器（f0..f31）；查询同时接受 ABI 别名。
+;; ------------------------------------------------------------
+
+(define f-registers
+  (list 'f0  'f1  'f2  'f3  'f4  'f5  'f6  'f7
+        'f8  'f9  'f10 'f11 'f12 'f13 'f14 'f15
+        'f16 'f17 'f18 'f19 'f20 'f21 'f22 'f23
+        'f24 'f25 'f26 'f27 'f28 'f29 'f30 'f31))
+
+;; RISC-V psABI：ft0-ft7=f0-7, fs0-fs1=f8-9, fa0-fa7=f10-17,
+;;               fs2-fs11=f18-27, ft8-ft11=f28-31
+(define f-abi-registers
+  (append
+   (for/list ([i (in-range 0 8)])   (cons (string->symbol (format "ft~a" i)) (list-ref f-registers i)))
+   (for/list ([i (in-range 0 2)])   (cons (string->symbol (format "fs~a" i)) (list-ref f-registers (+ 8 i))))
+   (for/list ([i (in-range 0 8)])   (cons (string->symbol (format "fa~a" i)) (list-ref f-registers (+ 10 i))))
+   (for/list ([i (in-range 2 12)])  (cons (string->symbol (format "fs~a" i)) (list-ref f-registers (+ 16 i))))
+   (for/list ([i (in-range 8 12)])  (cons (string->symbol (format "ft~a" i)) (list-ref f-registers (+ 20 i))))))
+
+(define number->f-name
+  (list->vector f-registers))
+
+(define f-name->number
+  (make-immutable-hash
+   (for/list ([f-name (in-list f-registers)]
+              [number (in-naturals)])
+     (cons f-name number))))
+
+(define f-abi-name->f-name
+  (make-immutable-hash f-abi-registers))
+
+(define (f-register? value)
+  (and (symbol? value)
+       (hash-has-key? f-name->number value)))
+
+(define (f-abi-register? value)
+  (and (symbol? value)
+       (hash-has-key? f-abi-name->f-name value)))
+
+(define (fregister? value)
+  (or (f-register? value) (f-abi-register? value)))
+
+;; 返回 0..31；非法输入返回 #f。
+(define (fregister->number value)
+  (define f-name
+    (cond
+      [(f-register? value) value]
+      [(f-abi-register? value) (hash-ref f-abi-name->f-name value)]
+      [(exact-integer? value)
+       (and (<= 0 value 31)
+            (vector-ref number->f-name value))]
+      [else #f]))
+  (and f-name (hash-ref f-name->number f-name)))
+
+;; 返回规范 f 名（'f0 .. 'f31），非法输入返回 #f。
+(define (fregister-name value)
+  (define n (fregister->number value))
+  (and n (vector-ref number->f-name n)))
+
+;; 返回该 FPR 的全部 ABI 别名，按 f-abi-registers 中的顺序。
+(define (fregister-abi-names value)
+  (define f-name (fregister-name value))
+  (if f-name
+      (for/list ([entry (in-list f-abi-registers)]
+                 #:when (eq? (cdr entry) f-name))
+        (car entry))
+      '()))
+
+;; ------------------------------------------------------------
 ;; 比较与分类
 ;; ------------------------------------------------------------
 
@@ -181,6 +253,14 @@
          register-x-name
          register-abi-name
          register-abi-names
+         f-registers
+         f-abi-registers
+         f-register?
+         f-abi-register?
+         fregister?
+         fregister->number
+         fregister-name
+         fregister-abi-names
          same-register?
          zero-register?
          nonzero-register?

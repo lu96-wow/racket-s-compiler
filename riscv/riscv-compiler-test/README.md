@@ -23,6 +23,7 @@ racket integration-test.rkt
 
 | 文件 | 对应层 / 契约 |
 | --- | --- |
+| `api-test.rkt` | 统一对外入口 `../riscv-compiler/api.rkt`：主流程 / 编码 / 尺寸 / 读取器 |
 | `helpers.rkt` | 读 layout / build / problem 的小工具，不含编译器逻辑 |
 | `sexp-test.rkt` | `form?` `name?` `path?` `normalize-path` `address-expr?` `as-items` |
 | `expand-data-test.rkt` | rich 数据 → `(value 宽度 值)` / `(bytes …)` / `(fill …)` / `(pad …)` |

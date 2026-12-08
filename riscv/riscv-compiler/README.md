@@ -55,6 +55,7 @@ canonical 操作数顺序来自 `riscv-asm` 的 `instruction-info-operands`，�
 
 | 文档 | 内容 |
 | --- | --- |
+| [`API.md`](API.md) | **统一对外入口 `api.rkt`：主流程、编码、尺寸、层入口、读取器** |
 | [`USAGE.md`](USAGE.md) | **完整使用手册：语法、API、流水线、产物、边界** |
 | [`SYNTAX.md`](SYNTAX.md) | native 表面语法 |
 | [`RICH-DATA.md`](RICH-DATA.md) | rich-data 的完整数据语法与展开规则 |

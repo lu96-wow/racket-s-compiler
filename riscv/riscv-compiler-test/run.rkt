@@ -6,7 +6,8 @@
          racket/string)
 
 (define test-files
-  '("sexp-test.rkt"
+  '("api-test.rkt"
+    "sexp-test.rkt"
     "expand-data-test.rkt"
     "flatten-test.rkt"
     "externs-test.rkt"

@@ -46,12 +46,24 @@
 
 ## 外部调用方：`api.rkt`
 
-本目录里的 `encode/insn.rkt`、`target.rkt` 是**内部模块**。其它后端 / 前端
-（`riscv-core`、未来的 L0 降级器）只允许 require
-[`api.rkt`](api.rkt)：它 re-provide `encode-instruction` /
-`instruction-arity` / `known-instruction?` 和 target 事实。
+[`api.rkt`](api.rkt) 是**唯一的对外入口**。其它后端 / 前端
+（`riscv-core`、未来的 L0 降级器）只允许 require 它，不直接依赖
+`encode/insn.rkt`、`target.rkt`、`flow/`、`layout/` 等内部路径。
 
-这样这两个模块将来搬到共享层（例如 `riscv-encode/`）时，只有一个文件要改。
+按用途分区：
+
+| 分区 | 内容 |
+| --- | --- |
+| 主流程 | `compile` / `run-flow` / `run-stage` / `core-flow` / `default-flow` / stage 表 |
+| 指令编码 | `encode-instruction` / `instruction-arity` / `known-instruction?` |
+| 指令尺寸 | `instruction-size` / `instructions-size` / `li` / `la` / 分支跳转展开 |
+| target | `target?` / `target-xlen` / `target-extensions` / profile / padding |
+| 层入口 | `expand-data` / `blockify` / `layout-program` / `check-layout` / ... |
+| 数据模型 | `form?` / `code?` / `layout-*` / `symbol-*` / `eval-address` |
+| 接口文件 | `unit` / `program` / `link-file` / `externs` |
+
+`api.rkt` 只做 re-provide，不实现逻辑。这样内部模块搬家（例如
+`riscv-encode/`）时，只需要改这一个文件。完整 API 见 [`API.md`](API.md)。
 
 ## 层索引
 

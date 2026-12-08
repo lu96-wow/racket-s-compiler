@@ -689,6 +689,25 @@ core-flow = (validate layout check bind-labels encode)
 (define back  (run-flow target 'backend front))
 ```
 
+### 8.4 统一对外入口：`api.rkt`
+
+包外只 require 一个文件：
+
+```racket
+(require "riscv-compiler/api.rkt")
+```
+
+它 re-provide 主流程、指令编码 / 尺寸 / 伪形式展开、target、层入口、
+数据模型读取器、`unit` / `program` / `link-file` / `externs`。
+
+```racket
+(compile target seeds core-flow)
+(instruction-size '(li a0 2048))
+(define-values (word width) (encode-instruction target 'add '(a0 a1 a2)))
+```
+
+完整分区和稳定性约定见 [`API.md`](API.md)。
+
 ---
 
 ## 9. 产物
@@ -907,6 +926,7 @@ value-out-of-range
 
 | 文档 | 内容 |
 | --- | --- |
+| [`API.md`](API.md) | 统一对外入口 `api.rkt` |
 | [`SYNTAX.md`](SYNTAX.md) | 表面语法细节 |
 | [`RICH-DATA.md`](RICH-DATA.md) | rich-data 完整数据语法 |
 | [`IR.md`](IR.md) | 层间 s-exp 类型 |
